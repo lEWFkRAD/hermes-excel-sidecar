@@ -14,8 +14,13 @@ Versioning and uses GitHub Releases for distributable plugin archives.
   packaged `hermes.exe` via `hermes_cli.chat_launch.hermes_command()` and
   `%LOCALAPPDATA%\hermes\bin`; and align the Office.js task pane CSS with
   Hermes 1.0 Portal light/dark tokens.
+- Apply validated document and chat results directly to the workbook, without
+  Apply/Discard controls or persisted review preferences. Keep structured actions,
+  host capability checks, formatting preservation, verification and guarded Undo.
 
 ### Fixed
+
+- Declare the registered llm_request middleware in the plugin manifest.
 
 - Declare and check the ExcelApi 1.1 baseline, use compatible bounded-range and
   worksheet lookup APIs, and preflight optional operations before any mutations.
