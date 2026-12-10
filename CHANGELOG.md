@@ -5,6 +5,16 @@ Versioning and uses GitHub Releases for distributable plugin archives.
 
 ## [Unreleased]
 
+### Changed
+
+- Hermes 1.0 parity: declare `provides_middleware: [llm_request]`,
+  `requires_hermes`, and bounded `python_dependencies` in `plugin.yaml`; remove
+  the private `hermes_cli.profiles` import from `adapter.py`; adapt
+  `register_tool` to Hermes 1.0's `default_platforms` signature; resolve
+  packaged `hermes.exe` via `hermes_cli.chat_launch.hermes_command()` and
+  `%LOCALAPPDATA%\hermes\bin`; and align the Office.js task pane CSS with
+  Hermes 1.0 Portal light/dark tokens.
+
 ### Fixed
 
 - Declare and check the ExcelApi 1.1 baseline, use compatible bounded-range and
