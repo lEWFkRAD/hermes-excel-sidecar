@@ -543,15 +543,11 @@ class AdapterProfileBindingTests(unittest.TestCase):
         stack = contextlib.ExitStack()
         hermes_constants = types.ModuleType("hermes_constants")
         hermes_constants.get_hermes_home = lambda: home or self.profile_home
-        hermes_cli = types.ModuleType("hermes_cli")
-        hermes_cli.__path__ = []
-        profiles = types.ModuleType("hermes_cli.profiles")
-        profiles.get_active_profile_name = lambda: name
         stack.enter_context(mock.patch.dict(os.environ, self.environ, clear=False))
         stack.enter_context(mock.patch.dict(sys.modules, {
             "hermes_constants": hermes_constants,
-            "hermes_cli": hermes_cli,
-            "hermes_cli.profiles": profiles,
+            # Ensure adapter resolves profile identity without private hermes_cli.profiles imports.
+            "hermes_cli.profiles": None,
         }))
         return stack
 
@@ -666,6 +662,33 @@ class AdapterProfileBindingTests(unittest.TestCase):
         self.assertEqual(context.platform["adapter_factory"].keywords, {"profile_name": "finance"})
         self.assertEqual(context.platform["check_fn"].keywords, {"profile_name": "finance"})
         self.assertNotIn("required_env", context.platform)
+
+    def test_plugin_registration_adapts_to_hermes_1_0_register_tool_signature(self):
+        captured = {}
+
+        class Hermes10Context:
+            profile_name = "finance"
+
+            def register_cli_command(self, **_kwargs): pass
+            def register_middleware(self, *_args, **_kwargs): pass
+            def register_platform(self, **_kwargs): pass
+
+            def register_tool(
+                self, name, toolset, schema, handler,
+                check_fn=None, requires_env=None, is_async=False,
+                description="", emoji="", override=False,
+                default_platforms=(),
+            ):
+                captured.update(
+                    name=name,
+                    toolset=toolset,
+                    default_platforms=default_platforms,
+                )
+
+        plugin_entry.register(Hermes10Context())
+        self.assertEqual(captured["name"], "excel_response")
+        self.assertEqual(captured["toolset"], "hermes-excel-sidecar")
+        self.assertEqual(captured["default_platforms"], ("excel",))
 
 
 if __name__ == "__main__":
