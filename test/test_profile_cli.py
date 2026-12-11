@@ -52,6 +52,22 @@ class ProfileCliBindingTests(unittest.TestCase):
         self.assertEqual(first["HERMES_HOME"], str(first_home))
         self.assertEqual(second["HERMES_HOME"], str(second_home))
 
+    def test_hermes_launcher_dir_reads_public_chat_launch_command(self):
+        with tempfile.TemporaryDirectory() as temp:
+            bin_dir = pathlib.Path(temp) / "bin"
+            bin_dir.mkdir()
+            exe = bin_dir / "hermes.exe"
+            exe.write_bytes(b"")
+            hermes_cli = types.ModuleType("hermes_cli")
+            hermes_cli.__path__ = []
+            chat_launch = types.ModuleType("hermes_cli.chat_launch")
+            chat_launch.hermes_command = lambda args=(): [str(exe), *args]
+            with mock.patch.dict(
+                sys.modules,
+                {"hermes_cli": hermes_cli, "hermes_cli.chat_launch": chat_launch},
+            ):
+                self.assertEqual(profile_cli._hermes_launcher_dir(), str(bin_dir))
+
 
 class ProfileCliInvocationTests(unittest.TestCase):
     def setUp(self):

@@ -1,54 +1,59 @@
-/* Hermes for Excel — task pane skin.
-   Ported from the desktop design system (apps/desktop/src/styles.css +
-   DESIGN.md): Nous blue accent, flat-not-boxed surfaces, hairline strokes,
-   soft radii, no focus rings, light + dark. Tokens are resolved to rgba/hex
-   here (rather than color-mix) so the pane renders identically across the
-   Excel webviews — WebView2 on Windows and WKWebView on Mac. */
+/* Hermes for Excel — task pane skin (Hermes 1.0 Portal aesthetic).
+   Aligned with the Hermes 1.0 Portal design system (tokens/raw.css,
+   tokens/color.css, tokens/type.css): Portal brand blue (#0000f2 / #8585ff),
+   Portal dark navy surfaces (#07071a / #0a0a1a / #0d0d1e), light ground
+   (#f2f2f2), hairline strokes, soft radii, and Mona Sans / system-ui
+   typography. Tokens are resolved to hex/rgba here (rather than color-mix)
+   so the pane renders identically across Excel webviews (WebView2 on Windows
+   and WKWebView on Mac). */
 
 :root {
   color-scheme: light;
 
-  /* Brand + semantic */
-  --accent: #0053fd;            /* --theme-primary (Nous blue) */
-  --accent-strong: #0046d6;
-  --accent-on: #fcfcfc;         /* --dt-primary-foreground */
-  --warm: #cf806d;              /* --theme-warm */
-  --green: #1f8a65;             /* --ui-green */
-  --red: #cf2d56;               /* --ui-red / --dt-destructive */
+  /* Brand + semantic (Hermes 1.0 Portal Light) */
+  --accent: #0000f2;            /* --portal-raw-blue */
+  --accent-strong: #0000c8;     /* pressed / hover brand blue */
+  --accent-ink: #0000f2;        /* --portal-raw-accent-ink-light */
+  --accent-on: #f2f2f2;         /* --portal-raw-white */
+  --warm: #a33f00;              /* --portal-raw-orange-deep */
+  --green: #0f6d4a;             /* --portal-raw-mint-deep */
+  --red: #a22a20;               /* --portal-raw-danger */
 
-  /* Surfaces (flat) */
-  --bg-chrome: #f4f6fb;         /* --ui-bg-chrome */
-  --bg-card: #ffffff;           /* --ui-bg-editor */
+  /* Surfaces (Portal Light: #f2f2f2 canvas, elevated white cards) */
+  --bg-chrome: #f2f2f2;         /* --portal-artwork-ground-light */
+  --bg-card: #ffffff;           /* --portal-raw-elevated-light */
+  --bg-elevated: #ffffff;
   --bg-input: #ffffff;
-  --bg-soft: #eef2ff;           /* secondary accent fill */
-  --bg-soft-2: #e6edff;         /* accent-soft */
-  --bg-hover: rgba(0, 83, 253, 0.06);
+  --bg-soft: rgba(0, 0, 242, 0.08);   /* --portal-raw-brand-8 */
+  --bg-soft-2: rgba(0, 0, 242, 0.12); /* --portal-raw-brand-12 */
+  --bg-hover: rgba(11, 11, 36, 0.06);
 
-  /* Text hierarchy (--ui-text-*) */
-  --text-primary: #17171a;
-  --text-secondary: rgba(23, 23, 26, 0.72);
-  --text-tertiary: rgba(23, 23, 26, 0.64); /* raised from 0.52 to clear WCAG 4.5:1 on light surfaces */
+  /* Text hierarchy (Portal navy ink ladder, WCAG AA ≥ 4.5:1) */
+  --text-primary: #0b0b24;      /* --portal-raw-navy */
+  --text-secondary: rgba(11, 11, 36, 0.80);
+  --text-tertiary: rgba(11, 11, 36, 0.68);
 
-  /* Hairlines (--ui-stroke-*) */
-  --stroke: rgba(23, 23, 26, 0.12);
-  --stroke-soft: rgba(23, 23, 26, 0.07);
-  --stroke-accent: rgba(0, 83, 253, 0.22);
+  /* Hairlines (--portal-stroke-*) */
+  --stroke: rgba(11, 11, 36, 0.14);
+  --stroke-soft: rgba(11, 11, 36, 0.09);
+  --stroke-accent: rgba(0, 0, 242, 0.28);
 
-  /* Focus ring (low-alpha accent glow for the textarea) */
-  --ring: rgba(0, 83, 253, 0.10);
+  /* Focus ring */
+  --ring: rgba(0, 0, 242, 0.14);
 
-  /* Elevation (--shadow-nous, downward-pooled) */
+  /* Elevation (Portal navy-tinted downward shadow) */
   --shadow-nous:
-    0 2px 4px -2px rgba(0, 0, 0, 0.07),
-    0 8px 12px -6px rgba(0, 0, 0, 0.06),
-    0 20px 28px -14px rgba(0, 0, 0, 0.06);
+    0 2px 4px -2px rgba(18, 20, 38, 0.08),
+    0 8px 14px -6px rgba(18, 20, 38, 0.10),
+    0 20px 28px -14px rgba(18, 20, 38, 0.08);
 
-  /* Geometry (radius-scalar 0.6) */
-  --r-sm: 5px;
-  --r-md: 7px;
-  --r-lg: 9px;
+  /* Geometry */
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
 
-  --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Mona Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Mona Sans", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", "SF Mono", ui-monospace, Consolas, monospace;
 
   font-family: var(--font-sans);
@@ -63,33 +68,39 @@
   :root {
     color-scheme: dark;
 
-    --accent: #4f8cff;
-    --accent-strong: #3a7bff;
-    --accent-on: #0b0b0d;
-    --green: #55a583;
-    --red: #e75e78;
+    /* Brand + semantic (Hermes 1.0 Portal Dark Navy) */
+    --accent: #0000f2;          /* --portal-raw-blue (primary button fill) */
+    --accent-strong: #2424ff;   /* hover lift toward ink */
+    --accent-ink: #8585ff;      /* --portal-raw-blue-ink-dark (AA on navy) */
+    --accent-on: #f2f2f2;       /* --portal-raw-white */
+    --green: #3fd68a;           /* --portal-raw-green-ink-dark */
+    --red: #ff7373;             /* --portal-raw-danger-bright */
 
-    --bg-chrome: #0d0d0f;
-    --bg-card: #161618;
-    --bg-input: #161618;
-    --bg-soft: rgba(79, 140, 255, 0.12);
-    --bg-soft-2: rgba(79, 140, 255, 0.16);
-    --bg-hover: rgba(255, 255, 255, 0.06);
+    /* Portal Navy Surfaces (#07071a canvas, #0a0a1a cards, #0d0d1e elevated) */
+    --bg-chrome: #07071a;
+    --bg-card: #0a0a1a;
+    --bg-elevated: #0d0d1e;
+    --bg-input: #0d0d1e;
+    --bg-soft: rgba(0, 0, 242, 0.14);
+    --bg-soft-2: rgba(0, 0, 242, 0.25); /* --portal-raw-brand-25 */
+    --bg-hover: rgba(242, 242, 242, 0.07);
 
-    --text-primary: rgba(255, 255, 255, 0.92);
-    --text-secondary: rgba(255, 255, 255, 0.68);
-    --text-tertiary: rgba(255, 255, 255, 0.46);
+    /* Text hierarchy (Portal LB-08 floor ≥ 60% ink for AA readability) */
+    --text-primary: #f2f2f2;
+    --text-secondary: rgba(242, 242, 242, 0.72);
+    --text-tertiary: rgba(242, 242, 242, 0.62);
 
-    --stroke: rgba(255, 255, 255, 0.13);
-    --stroke-soft: rgba(255, 255, 255, 0.08);
-    --stroke-accent: rgba(79, 140, 255, 0.30);
+    /* Hairlines (--portal-raw-ink-10 / 14) */
+    --stroke: rgba(242, 242, 242, 0.14);
+    --stroke-soft: rgba(242, 242, 242, 0.10);
+    --stroke-accent: rgba(133, 133, 255, 0.42);
 
-    --ring: rgba(79, 140, 255, 0.22);
+    --ring: rgba(133, 133, 255, 0.24);
 
     --shadow-nous:
-      0 2px 4px -2px rgba(0, 0, 0, 0.4),
-      0 8px 14px -6px rgba(0, 0, 0, 0.35),
-      0 20px 30px -14px rgba(0, 0, 0, 0.3);
+      0 2px 6px -2px rgba(0, 0, 0, 0.45),
+      0 10px 18px -6px rgba(0, 0, 0, 0.42),
+      0 20px 32px -14px rgba(0, 0, 0, 0.36);
   }
 }
 
@@ -190,13 +201,13 @@ button.ghost:hover {
   min-width: 0;
 }
 
-/* BrandMark — the Hermes glyph on a soft tile, per DESIGN.md. */
+/* BrandMark — the Hermes glyph on a soft Portal tile. */
 .brand-mark {
   width: 26px;
   height: 26px;
   border-radius: var(--r-md);
   flex-shrink: 0;
-  background: #ffffff;
+  background: var(--bg-elevated);
   box-shadow: 0 0 0 1px var(--stroke-soft);
   object-fit: contain;
 }
@@ -227,9 +238,10 @@ button.ghost:hover {
 
 h1 {
   margin: 0;
+  font-family: var(--font-display);
   font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   line-height: 1.1;
   color: var(--text-primary);
 }
@@ -241,6 +253,12 @@ p {
 #status {
   color: var(--text-tertiary);
   font-size: 12px;
+}
+
+#startupHelp {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 /* ── Messages — flat reading column (assistant prose), tinted user bubble ─ */
@@ -302,7 +320,7 @@ p {
 .dropzone.dragover,
 .composer.dragover .dropzone,
 .composer.dragover textarea {
-  border-color: var(--accent);
+  border-color: var(--accent-ink);
   border-style: solid;
   background: var(--bg-soft);
 }
@@ -386,7 +404,7 @@ input:focus {
 button:focus-visible,
 input[type="file"]:focus-visible,
 .review input:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-ink);
   outline-offset: 2px;
 }
 
@@ -401,7 +419,7 @@ input[type="file"]:focus-visible,
 
 .review input {
   margin: 0;
-  accent-color: var(--accent);
+  accent-color: var(--accent-ink);
 }
 
 .actions {
@@ -460,7 +478,7 @@ input[type="file"]:focus-visible,
   width: 18px;
   height: 18px;
   border: 2.5px solid var(--stroke-accent);
-  border-top-color: var(--accent);
+  border-top-color: var(--accent-ink);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
@@ -474,7 +492,7 @@ input[type="file"]:focus-visible,
 @media (prefers-reduced-motion: reduce) {
   /* Stop rotation entirely — static accent ring with a subtle opacity pulse. */
   .spinner {
-    border-color: var(--accent);
+    border-color: var(--accent-ink);
     animation: pulse 1.6s ease-in-out infinite;
   }
 

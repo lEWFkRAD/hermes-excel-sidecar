@@ -6,10 +6,15 @@ description: >
   that connects Microsoft Excel to Hermes through structured workbook actions.
 author: Jeffrey Watts
 kind: standalone
+requires_hermes: ">=0.23.0"
 platforms:
   - windows
+python_dependencies:
+  - "aiohttp>=3.9,<4"
 provides_tools:
   - excel_response
+provides_middleware:
+  - llm_request
 optional_env:
   - name: HERMES_EXCEL_ALLOW_ALL_USERS
     description: Allow token-authenticated dynamic workbook identities (must remain true for the local adapter)

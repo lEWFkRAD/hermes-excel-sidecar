@@ -911,6 +911,13 @@ try {
   Emit-Launchers $token $ingestToken
   Ensure-DoclingAutostart
   Ensure-OfficeTlsCertificate
+  $defaultHermesBin = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'hermes\bin' } else { $null }
+  if ($defaultHermesBin -and (Test-Path -LiteralPath (Join-Path $defaultHermesBin 'hermes.exe') -PathType Leaf)) {
+    $pathEntries = @($env:PATH -split ';' | Where-Object { $_ })
+    if (($pathEntries | Where-Object { [string]::Equals($_.TrimEnd('\'), $defaultHermesBin.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase) }).Count -eq 0) {
+      $env:PATH = "$defaultHermesBin;$env:PATH"
+    }
+  }
   $hermesCommand = Get-Command hermes -ErrorAction SilentlyContinue
   if ($hermesCommand) {
     Write-Step '(f2) Restarting Hermes gateway to activate Excel adapter'

@@ -38,6 +38,22 @@ def register_cli(parser: argparse.ArgumentParser, *, profile_name: str) -> None:
     parser.set_defaults(func=excel_sidecar_command, excel_profile_name=profile_name)
 
 
+def _hermes_launcher_dir() -> str | None:
+    """Return the directory of Hermes 1.0's resolved launcher binary when available."""
+    try:
+        from hermes_cli.chat_launch import hermes_command
+
+        argv = hermes_command()
+    except Exception:
+        return None
+    if not argv:
+        return None
+    launcher = Path(argv[0])
+    if launcher.name.lower() in {"hermes", "hermes.exe", "hermes.cmd"} and launcher.is_file():
+        return str(launcher.parent)
+    return None
+
+
 def _powershell(
     script: str,
     context: profile_ownership.ProfileContext,
@@ -57,6 +73,12 @@ def _powershell(
         command.extend(extra)
     child_env = os.environ.copy()
     child_env["HERMES_HOME"] = str(context.profile_home)
+    launcher_dir = _hermes_launcher_dir()
+    if launcher_dir:
+        current_path = child_env.get("PATH", "")
+        parts = [entry for entry in current_path.split(os.pathsep) if entry]
+        if not any(os.path.normcase(entry) == os.path.normcase(launcher_dir) for entry in parts):
+            child_env["PATH"] = os.pathsep.join([launcher_dir, *parts])
     return subprocess.run(
         command,
         cwd=ROOT,

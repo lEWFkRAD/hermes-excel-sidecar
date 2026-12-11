@@ -51,25 +51,27 @@ def _active_profile_context(profile_hint: str | None = None) -> profile_ownershi
 
     try:
         from hermes_constants import get_hermes_home
-        from hermes_cli.profiles import get_active_profile_name
 
-        active_name = get_active_profile_name()
         active_home = Path(get_hermes_home()).expanduser().resolve(strict=False)
     except Exception as error:
         raise OwnerBindingError("Hermes profile identity is unavailable") from error
 
-    if not isinstance(active_name, str) or active_name != active_name.strip().lower():
+    if profile_hint is not None and (
+        not isinstance(profile_hint, str) or profile_hint != profile_hint.strip().lower()
+    ):
         raise OwnerBindingError("Hermes profile identity is invalid")
-    if profile_hint is not None and active_name != profile_hint:
-        raise OwnerBindingError("Hermes profile changed after plugin registration")
 
     environ = dict(os.environ)
     environ["HERMES_HOME"] = str(active_home)
     try:
-        context = profile_ownership.resolve_profile_context(active_name, environ)
+        context = profile_ownership.resolve_profile_context(profile_hint, environ)
     except (OSError, ValueError) as error:
+        if profile_hint is not None and "does not match" in str(error):
+            raise OwnerBindingError("Hermes profile changed after plugin registration") from error
         raise OwnerBindingError("Hermes profile identity is invalid") from error
-    if context.profile_name != active_name or context.profile_home != active_home:
+    if profile_hint is not None and context.profile_name != profile_hint:
+        raise OwnerBindingError("Hermes profile changed after plugin registration")
+    if context.profile_home != active_home:
         raise OwnerBindingError("Hermes profile identity is inconsistent")
     return context
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from functools import partial
 
 from .cli import excel_sidecar_command, register_cli
@@ -26,16 +27,25 @@ def register(ctx) -> None:
 
     ctx.register_middleware("llm_request", excel_terminal_tool_policy)
 
-    ctx.register_tool(
-        name="excel_response",
-        always_visible=True,
-        toolset="hermes-excel-sidecar",
-        schema=EXCEL_RESPONSE_SCHEMA,
-        handler=handle_excel_response,
-        check_fn=excel_response_available,
-        description="Capture a typed Excel proposal for task-pane review.",
-        emoji="📊",
-    )
+    tool_kwargs = {
+        "name": "excel_response",
+        "toolset": "hermes-excel-sidecar",
+        "schema": EXCEL_RESPONSE_SCHEMA,
+        "handler": handle_excel_response,
+        "check_fn": excel_response_available,
+        "description": "Capture a typed Excel proposal for task-pane review.",
+        "emoji": "📊",
+    }
+    try:
+        params = inspect.signature(ctx.register_tool).parameters
+    except (TypeError, ValueError):
+        params = {}
+    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if "always_visible" in params or accepts_var_kw:
+        tool_kwargs["always_visible"] = True
+    if "default_platforms" in params:
+        tool_kwargs["default_platforms"] = ("excel",)
+    ctx.register_tool(**tool_kwargs)
     ctx.register_platform(
         name="excel",
         label="Microsoft Excel",
