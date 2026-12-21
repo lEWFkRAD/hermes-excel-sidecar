@@ -92,7 +92,7 @@ for (const stage of ['context', 'attachment', 'response', 'range']) {
 
 test('Cancel aborts the fetch and a later request gets a fresh signal', async () => {
   const p = pane();
-  p.sandbox.readWorkbookContext = async () => ({});
+  p.sandbox.readWorkbookContext = async () => ({ workbook: { activeSheetId: 'sheet-original' }, selection: {} });
   let signal;
   p.sandbox.fetch = async (url, options) => {
     signal = options.signal;
