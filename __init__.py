@@ -33,7 +33,7 @@ def register(ctx) -> None:
         "schema": EXCEL_RESPONSE_SCHEMA,
         "handler": handle_excel_response,
         "check_fn": excel_response_available,
-        "description": "Capture a typed Excel proposal for task-pane review.",
+        "description": "Capture typed Excel actions for direct workbook application.",
         "emoji": "📊",
     }
     try:
@@ -46,6 +46,7 @@ def register(ctx) -> None:
     if "default_platforms" in params:
         tool_kwargs["default_platforms"] = ("excel",)
     ctx.register_tool(**tool_kwargs)
+
     ctx.register_platform(
         name="excel",
         label="Microsoft Excel",
