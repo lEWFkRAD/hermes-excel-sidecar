@@ -36,14 +36,8 @@ def register(ctx) -> None:
         "description": "Capture typed Excel actions for direct workbook application.",
         "emoji": "📊",
     }
-    try:
-        params = inspect.signature(ctx.register_tool).parameters
-    except (TypeError, ValueError):
-        params = {}
-    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if "always_visible" in params or accepts_var_kw:
-        tool_kwargs["always_visible"] = True
-    if "default_platforms" in params:
+    # Keeps the tool out of every other platform. An older Hermes does not have the argument.
+    if "default_platforms" in inspect.signature(ctx.register_tool).parameters:
         tool_kwargs["default_platforms"] = ("excel",)
     ctx.register_tool(**tool_kwargs)
 

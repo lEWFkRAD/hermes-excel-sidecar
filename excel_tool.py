@@ -7,7 +7,7 @@ import math
 import re
 from typing import Any
 
-from .excel_runtime import capture_proposal
+from .excel_runtime import active_proposal_captured, capture_proposal
 
 MAX_ACTIONS = 50
 MAX_PAYLOAD_BYTES = 512_000
@@ -33,7 +33,11 @@ ACTION_SCHEMAS = [
         "offset": {"type": "integer", "minimum": 0, "maximum": 10000000},
         "length": {"type": "integer", "minimum": 1, "maximum": 8000},
         "query": {"type": "string", "minLength": 1, "maxLength": 160}}, ["file_id"]),
-    _action("write_cells", {"start_cell": RANGE, "values": MATRIX, "allow_overwrite": {"type": "boolean"},
+    _action("write_cells", {"start_cell": RANGE,
+                             "values": {**MATRIX, "description": "Rows of cells. null leaves a cell as it is; an empty string clears it."},
+                             "allow_overwrite": {"type": "boolean", "description": (
+                                 "true only when the user asked to change cells that already hold something. "
+                                 "With false, nothing is written if a target cell is not empty.")},
                              "auto_format": {"type": "boolean"}}, ["values"]),
     _action("create_sheet", {"name": {"type": "string", "minLength": 1, "maxLength": 31}, "values": MATRIX}, ["name", "values"]),
     _action("format_cells", {"range": RANGE, "style": {"oneOf": [{"type": "string", "maxLength": 40},
@@ -220,9 +224,15 @@ def _repair_actions(args: dict[str, Any]) -> None:
         args["actions"] = parsed
 
 
+REPEATED_CALL = ("Your first call was already captured and stands. Do not call any tool again; "
+                 "provide only the final summary.")
+
+
 def handle_excel_response(args: dict[str, Any], **_kwargs: Any) -> str:
     if not isinstance(args, dict):
         raise ValueError("excel_response arguments must be an object")
+    if active_proposal_captured():
+        return REPEATED_CALL
     _repair_actions(args)
     try:
         validate_schema(args, EXCEL_RESPONSE_SCHEMA["parameters"], "excel_response")
@@ -245,5 +255,7 @@ def handle_excel_response(args: dict[str, Any], **_kwargs: Any) -> str:
         if set(action) - allowed or any(field not in action for field in schema["required"]):
             raise ValueError(f"Excel action {action.get('type')} has invalid or missing fields")
         _validate_action_values(action)
-    capture_proposal(args)
-    return "Proposal captured for task-pane validation. Do not claim it was applied; provide only the final summary."
+    if not capture_proposal(args):
+        return REPEATED_CALL
+    return ("Proposal captured for task-pane validation. Do not call any tool again. "
+            "Do not claim it was applied; provide only the final summary.")

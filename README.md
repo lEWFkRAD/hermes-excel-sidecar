@@ -3,7 +3,7 @@
 
 **[Hermes for Excel project homepage](https://lewfkrad.github.io/hermes-excel-sidecar/)** · [Documentation](https://github.com/lEWFkRAD/hermes-excel-sidecar#run)
 
-Read across sheets, work with formulas, and review changes with Hermes inside Excel.
+Read across sheets, work with formulas, and undo changes with Hermes inside Excel.
 
 <!-- project-home:end -->
 
@@ -12,10 +12,8 @@ Read across sheets, work with formulas, and review changes with Hermes inside Ex
 [![CI](https://github.com/lEWFkRAD/hermes-excel-sidecar/actions/workflows/ci.yml/badge.svg)](https://github.com/lEWFkRAD/hermes-excel-sidecar/actions/workflows/ci.yml)
 [![Release](https://github.com/lEWFkRAD/hermes-excel-sidecar/actions/workflows/release.yml/badge.svg)](https://github.com/lEWFkRAD/hermes-excel-sidecar/actions/workflows/release.yml)
 
-This is an independently packaged Hermes plugin. Reliable typed Excel chat
-requires the Hermes runtime capability described in
-[Runtime compatibility](compat/README.md); older runtimes need the supplied
-companion patch before enabling this version. The original integration lineage remains at
+This is an independently packaged Hermes plugin. It runs on an unmodified
+Hermes and patches nothing in it. The original integration lineage remains at
 [NousResearch/hermes-agent#44356](https://github.com/NousResearch/hermes-agent/pull/44356).
 Read [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), and
 [SECURITY.md](SECURITY.md) before contributing or deploying. Release history and
@@ -27,17 +25,18 @@ This standalone repository is the release source of truth. The historical
 not be used to overwrite this plugin.
 
 A local Excel sidecar for Hermes: an Office.js task pane plus a small
-zero-dependency Node bridge that connects a live workbook to the Hermes
-`api_server` platform. Chat with Hermes in a side panel while it reads sheet
-data, writes tables and formulas, formats ranges, and parses attached
-documents — without ever touching your filesystem.
+zero-dependency Node bridge that connects a live workbook to an `excel`
+platform this plugin adds to your Hermes gateway. Chat with Hermes in a side
+panel while it reads sheet data, writes tables and formulas, formats ranges, and
+parses attached documents. For workbook turns the model is offered one tool,
+`excel_response`, whose only effect is to hand structured actions back to the pane.
 
 ```
-Excel task pane (Office.js)  →  bridge :8788 (node, no deps)  →  Hermes api_server :8642/v1
+Excel task pane (Office.js)  →  bridge :8788 (node, no deps)  →  excel platform in the Hermes gateway :8794
 ```
 
 See [PROTOCOL.md](./PROTOCOL.md) for the full bridge protocol, the actions
-schema, the read loop, and the formula-anchoring contract.
+schema, the read loop, and the formula contract.
 
 ## Features
 
@@ -48,11 +47,19 @@ schema, the read loop, and the formula-anchoring contract.
   pane, never by agent tools.
 - **Cross-sheet reads**: Hermes sees every sheet's used range and can request
   cell values (`read_range`, up to 5 rounds) for tie-outs and reconciliations.
-- **Correct formula placement**: the model authors table formulas A1-relative;
-  the bridge rebases them to wherever the table lands (`=B2*C2` written at
-  H23 becomes `=I24*J24`; `$`-anchors and cross-sheet refs are never shifted).
-- **Post-write verification**: the pane re-reads written ranges and warns on
-  error cells or all-zero formula columns.
+- **Formulas mean the cells they name**: the model writes formulas with the real
+  cell names of the sheet, and they go in exactly as written. Nothing is shifted.
+- **Neighbours are left alone**: a write touches only the cells it was given. A
+  short row or a `null` leaves the cell as it was; only an empty string clears one.
+- **Existing formulas are protected**: a write that would put a plain value over a
+  formula without permission is refused before anything changes, and the pane
+  names the cells. When the model marks a write as "do not overwrite", replacing
+  anything at all is refused.
+- **Checked after writing**: the pane reads the cells back and compares them with
+  what was sent, compares the formulas within ten cells around the write with
+  what was there before, and warns about error cells and all-zero formula
+  columns. This checks that the edit landed where it was meant to. It cannot
+  tell whether the formula you asked for is the right one for your purpose.
 - **Direct workbook output**: validated actions run automatically after you send
   a request, including requests with document attachments. There is no Apply/Discard
   step; older saved review preferences are ignored.
@@ -81,24 +88,12 @@ in effect. Upload acceptance does not mean every page is included in model conte
   Microsoft 365, Mac and web targets, browser limitations, and testing gaps.
   Automated installation is Windows-only; Mac remains a manual qualification target.
 - Node.js 20+ on PATH (matching `package.json` and the supported CI matrix).
-- A running Hermes gateway with the `api_server` platform enabled on
-  `http://127.0.0.1:8642/v1` (`hermes gateway run`). The key is read automatically
-  from the Hermes `config.yaml` for your platform (Windows `%LOCALAPPDATA%\hermes`,
-  macOS `~/Library/Application Support/hermes`, Linux `$XDG_CONFIG_HOME/hermes`);
-  set `HERMES_EXCEL_LLM_API_KEY` to override.
-- **Tool containment (defense-in-depth)**: the bridge NEVER executes model tool
-  calls — only the workbook-actions JSON it returns — so the agent's tools are
-  already inert here. Still, run the api_server platform with
-  file/terminal/code-execution toolsets disabled so nothing runs agent-side either:
-
-  ```yaml
-  # config.yaml
-  platform_toolsets:
-    api_server:
-      - skills
-      - memory
-      - vision
-  ```
+- A running Hermes gateway (`hermes gateway run`) with this plugin enabled. The
+  plugin adds the `excel` platform, which listens on `127.0.0.1:8794` and accepts
+  only requests that carry the token the installer generated.
+- **Tool containment**: on workbook turns the plugin narrows the request to
+  `excel_response`, and the bridge never executes a model tool call. The plugin
+  reads no Hermes credentials.
 
 - Optional: [Docling](https://github.com/docling-project/docling) for
   PDF/DOCX/XLSX/image parsing. Set `HERMES_EXCEL_DOCLING_MODE` to match how it runs
@@ -173,12 +168,10 @@ PORT=8788
 HERMES_EXCEL_DATA_DIR=                     # uploads/exports/logs root, OUTSIDE the web root (default: per-user app-data)
 HERMES_EXCEL_BRIDGE_TOKEN=                 # launcher-only: loaded from owning profile data/.bridge-token
 HERMES_EXCEL_INGEST_TOKEN=                 # launcher-only: loaded from owning profile data/.ingest-token
-HERMES_EXCEL_TRANSPORT=platform-only       # installed/certified default
-HERMES_EXCEL_ALLOW_RAW_FALLBACK=0          # explicit emergency compatibility escape hatch only
 HERMES_EXCEL_ALLOWED_ORIGINS=              # extra comma-separated CORS origins (loopback origins always allowed)
-HERMES_EXCEL_LLM_BASE_URL=http://127.0.0.1:8642/v1
-HERMES_EXCEL_LLM_MODEL=hermes-agent
-HERMES_EXCEL_LLM_API_KEY=                  # auto-read from the platform Hermes config.yaml if unset
+HERMES_EXCEL_LLM_BASE_URL=http://127.0.0.1:8642/v1  # used only by the manual gateway check
+HERMES_EXCEL_LLM_MODEL=hermes-agent                 # used only by the manual gateway check
+HERMES_EXCEL_LLM_API_KEY=                           # used only by the manual gateway check; never read from a file
 HERMES_EXCEL_LLM_TIMEOUT_MS=180000         # per model call
 HERMES_EXCEL_LLM_REQUEST_BUDGET_MS=420000  # end-to-end deadline per /api/chat (Docling + all retries)
 HERMES_EXCEL_LLM_MAX_TOKENS=8000
@@ -199,7 +192,7 @@ HERMES_EXCEL_DISABLE_CSP=                  # 1 => omit the pane Content-Security
 The bridge binds 127.0.0.1 only, serves **only** the pane's own files (never the
 broker source, uploads, exports, or manifest), restricts CORS to an origin
 allowlist, rejects foreign `Host` headers, and — when a token is set — requires it
-on every `/api/*` call. The api_server key autodetect is cross-platform.
+on every `/api/*` call.
 
 ### Fleet install (Windows)
 
@@ -237,7 +230,7 @@ explicit opt-ins: `install\deploy.ps1 -RestartBridge -RestartGateway`.
 Dependency-free, no install step:
 
 ```powershell
-node --test broker\server.test.mjs     # 39 unit tests (parsing, actions, formula rebasing, model-retry branches)
+npm test                               # bridge, task pane and right-cells tests on simulated sheets
 node broker\smoke.mjs                  # live regression + security cases against a running bridge
 ```
 

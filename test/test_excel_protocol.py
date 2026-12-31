@@ -162,6 +162,50 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(result["request"]["tool_choice"]["function"]["name"], "__excel_response_unavailable__")
 
 
+    def bridged(self, spec_key="parameters", flat=False):
+        spec = {"name": "tool_call", "description": "Invoke deferred tools", spec_key: {"type": "object", "properties": {}}}
+        search = {"name": "tool_search", spec_key: {"type": "object"}}
+        return {"tools": [search, spec] if flat else [{"type": "function", "function": item} for item in (search, spec)]}
+
+    def test_tool_behind_hermes_tool_search_is_called_through_its_bridge(self):
+        original = self.bridged()
+        first = policy.excel_terminal_tool_policy(request=original, platform="excel", api_call_count=1)["request"]
+        self.assertEqual(first["tool_choice"], {"type": "function", "function": {"name": "tool_call"}})
+        search, bridge = (item["function"] for item in first["tools"])
+        self.assertEqual(search, original["tools"][0]["function"])
+        entry = bridge["parameters"]["properties"]["calls"]["items"]["properties"]
+        self.assertEqual(entry["name"]["enum"], ["excel_response"])
+        self.assertEqual(entry["arguments"], tool.EXCEL_RESPONSE_SCHEMA["parameters"])
+        self.assertIn("excel_response", bridge["description"])
+        self.assertEqual(original, self.bridged(), "the caller's request must not change")
+        second = policy.excel_terminal_tool_policy(request=original, platform="excel", api_call_count=2)["request"]
+        self.assertEqual(second["tool_choice"], "none")
+        # The same tools on every call, or the provider's prompt cache starts over.
+        self.assertEqual(first["tools"], second["tools"])
+
+    def test_a_directly_offered_tool_does_not_go_through_the_bridge(self):
+        request = self.bridged()
+        request["tools"] += self.request()["tools"]
+        result = policy.excel_terminal_tool_policy(request=request, platform="excel", api_call_count=1)["request"]
+        self.assertEqual(result["tool_choice"]["function"]["name"], "excel_response")
+        self.assertEqual(result["tools"], request["tools"])
+
+    def test_anthropic_requests_get_that_apis_tool_choice(self):
+        def ask(request, count=1):
+            return policy.excel_terminal_tool_policy(request=request, platform="excel", api_call_count=count,
+                                                     api_mode="anthropic_messages")["request"]
+        request = self.bridged("input_schema", flat=True)
+        first = ask(request)
+        self.assertEqual(first["tool_choice"], {"type": "tool", "name": "tool_call"})
+        self.assertIn("calls", first["tools"][1]["input_schema"]["properties"])
+        self.assertNotIn("parameters", first["tools"][1])
+        self.assertEqual(ask(request, 2)["tool_choice"], {"type": "none"})
+        self.assertEqual(ask({**request, "thinking": {"type": "adaptive"}})["tool_choice"], {"type": "auto"})
+        self.assertEqual(ask({**request, "thinking": {"type": "disabled"}})["tool_choice"]["type"], "tool")
+        self.assertEqual(ask({"tools": [], "thinking": {"type": "adaptive"}})["tool_choice"],
+                         {"type": "tool", "name": "__excel_response_unavailable__"})
+
+
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_policy_retries_validation_failure_until_capture_or_budget(self):
         item = runtime.open_request(request_id="request-retry-123", workbook_id="workbook-retry-123",
@@ -236,17 +280,41 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         args = {"request_id": item.request_id, "workbook_id": item.workbook_id,
                 "conversation_id": item.conversation_id, "round": 0, "message": "x", "actions": []}
         outcomes = []
-        def capture():
-            try:
-                runtime.capture_proposal(args)
-                outcomes.append("ok")
-            except ValueError:
-                outcomes.append("rejected")
+        def capture(): outcomes.append(runtime.capture_proposal(args))
         threads = [threading.Thread(target=capture) for _ in range(2)]
         for thread in threads: thread.start()
         for thread in threads: thread.join()
         await asyncio.sleep(0)
-        self.assertCountEqual(outcomes, ["ok", "rejected"])
+        self.assertCountEqual(outcomes, [True, False])
+
+    async def test_a_repeated_call_neither_replaces_the_first_answer_nor_fails_the_request(self):
+        item = runtime.open_request(request_id="request-again-123", workbook_id="workbook-again-123",
+                                    conversation_id="conversation-again-123", round=0)
+        token = runtime.active_request_id.set(item.request_id)
+        try:
+            first = {"request_id": item.request_id, "workbook_id": item.workbook_id,
+                     "conversation_id": item.conversation_id, "round": 0, "message": "x",
+                     "actions": [{"type": "write_cells", "start_cell": "A1", "values": [[1]]}]}
+            tool.handle_excel_response(first)
+            for again in ({**first, "actions": []}, {**first, "round": 1}, {"actions": "nonsense"}):
+                self.assertIn("first call was already captured", tool.handle_excel_response(again))
+            await asyncio.sleep(0)
+            self.assertEqual(item.proposal.result(), first)
+            self.assertEqual(item.protocol_error, "")
+        finally:
+            runtime.active_request_id.reset(token)
+
+    async def test_policy_leaves_work_that_outlives_the_request_alone(self):
+        item = runtime.open_request(request_id="request-over-123", workbook_id="workbook-over-123",
+                                    conversation_id="conversation-over-123", round=0)
+        token = runtime.active_request_id.set(item.request_id)
+        request = {"tools": [{"type": "function", "function": {"name": "excel_response"}}]}
+        try:
+            self.assertIsNotNone(policy.excel_terminal_tool_policy(request=request, platform="excel", api_call_count=1))
+            runtime.close_request(item.request_id)
+            self.assertIsNone(policy.excel_terminal_tool_policy(request=request, platform="excel", api_call_count=1))
+        finally:
+            runtime.active_request_id.reset(token)
 
 
 class ToolValidationTests(unittest.TestCase):
@@ -411,6 +479,28 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         response = await self.make_adapter(handler)._handle_ingest(FakeRequest(self.body()))
         self.assertEqual(response.status, 200)
         self.assertIn(b'"source": "hermes-platform"', response.body)
+
+    async def test_formulas_name_real_cells_only_for_a_bridge_that_leaves_them_alone(self):
+        asked = []
+
+        async def handler(event):
+            asked.append(event.text)
+            body = event.raw_message
+            runtime.capture_proposal({"request_id": body["request_id"], "workbook_id": body["workbook_id"],
+                "conversation_id": body["conversation_id"], "round": 0, "message": "ready", "actions": []})
+            return "final"
+
+        adapter = self.make_adapter(handler)
+        new = json.loads((await adapter._handle_ingest(FakeRequest({**self.body("new"), "formula_refs": "sheet"}))).body)
+        old = json.loads((await adapter._handle_ingest(FakeRequest(self.body("old")))).body)
+        self.assertEqual(new["formula_refs"], "sheet")
+        self.assertIn("each reference names the real cell", asked[0])
+        self.assertNotIn("A1-based table", asked[0])
+        self.assertNotIn("formula_refs", old)
+        self.assertIn("A1-based table", asked[1])
+        for text in asked:
+            self.assertIn("null leaves a cell as it is", text)
+            self.assertIn("Never guess which column holds what", text)
 
     async def test_owner_swap_after_long_turn_withholds_proposal(self):
         async def handler(event):

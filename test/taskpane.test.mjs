@@ -19,10 +19,11 @@ function pane({ rows = 1, columns = 1, api = 7 } = {}) {
   let syncCount = 0;
   let failSync = 0;
   const sheet = { id: 'sheet-original', name: 'Sheet1', load() {}, getRange: () => range,
+    getCell: (row, column) => ({ row, column, getBoundingRect: () => ({ load() {}, get formulas() { return clone(formulas); } }) }),
     getUsedRangeOrNullObject: () => ({ isNullObject: true, load() {} }),
     getUsedRange: () => ({ address: 'Sheet1!A1', rowCount: 1, columnCount: 1, load() {} }) };
   const range = {
-    address: 'Sheet1!A1', rowCount: rows, columnCount: columns, worksheet: sheet,
+    address: 'Sheet1!A1', rowCount: rows, columnCount: columns, rowIndex: 0, columnIndex: 0, worksheet: sheet,
     format: clone(originalFormat), load(fields) { loads.push({ fields: [...fields], rows: this.rowCount, columns: this.columnCount }); },
     get formulas() { return clone(formulas); }, set formulas(value) { formulas = clone(value); },
     get values() { return clone(formulas); }, set values(value) { formulas = clone(value); },
@@ -176,11 +177,11 @@ test('failed Undo retains a retryable record and releases the busy flag', async 
 
 test('unverified write does not allow Undo to cascade into an earlier record', async () => {
   const p = pane(); await p.sandbox.writeCellsAction(action);
-  // Fail after the before-image read, during the commit sync.
+  // Fail after the two before-image reads (target, then the cells around it), during the commit sync.
   const originalRun = p.sandbox.Excel.run;
   p.sandbox.Excel.run = fn => originalRun(async context => {
     let calls = 0; const sync = context.sync;
-    context.sync = async () => { if (++calls === 2) throw new Error('commit failed'); await sync(); };
+    context.sync = async () => { if (++calls === 3) throw new Error('commit failed'); await sync(); };
     return fn(context);
   });
   await assert.rejects(p.sandbox.writeCellsAction(action), /commit failed/);

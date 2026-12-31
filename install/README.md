@@ -12,7 +12,7 @@ Windows state.
 - **Node.js LTS** — the installer auto-installs it via `winget install OpenJS.NodeJS.LTS`
   if `node` is not on PATH. If `winget` is unavailable, install Node.js LTS
   manually from <https://nodejs.org> and re-run.
-- A running **Hermes gateway** (`api_server` on `http://127.0.0.1:8642/v1`) for
+- A running **Hermes gateway** with this plugin enabled (it listens on `127.0.0.1:8794`) for
   the add-in to be useful. The installer's Hermes check is non-fatal — install
   still succeeds if the gateway is down; you just won't get model replies until
   it's up.

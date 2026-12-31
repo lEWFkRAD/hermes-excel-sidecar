@@ -70,7 +70,7 @@ editing of that workbook format.
 ## Release qualification checklist
 
 For each product/build, webview and bitness, record versions and actual API
-checks, then test synthetic workbooks: non-A1 write/rebasing, whole-sheet bounded
+checks, then test synthetic workbooks: formulas written away from A1, whole-sheet bounded
 selection, empty sheets, create-sheet styling, each optional operation, review
 staleness, Undo after user edits, cancellation, attachment limits and export.
 Include protected sheets, `.xlsx`/`.xlsm`/`.xls`, localized formulas, and an

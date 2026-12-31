@@ -611,7 +611,9 @@ function cancelWork() {
   setStatus("Canceling...");
 }
 
-function normalizeMatrix(values) {
+// `fill` completes short rows. A write into an existing sheet passes null, which Excel
+// takes as "leave this cell alone"; an empty string would erase whatever is there.
+function normalizeMatrix(values, fill = "") {
   if (!Array.isArray(values)) return [];
   const rows = values
     .filter((row) => Array.isArray(row))
@@ -622,7 +624,7 @@ function normalizeMatrix(values) {
       }),
     );
   const width = Math.max(0, ...rows.map((row) => row.length));
-  return rows.map((row) => row.concat(Array(Math.max(0, width - row.length)).fill("")));
+  return rows.map((row) => row.concat(Array(Math.max(0, width - row.length)).fill(fill)));
 }
 
 function parseStartCell(startCell) {
@@ -889,34 +891,156 @@ async function undoLast() {
   }
 }
 
+const isFormula = (cell) => typeof cell === "string" && cell.startsWith("=");
+const isUntouched = (cell) => cell === null || cell === undefined;
+
+function columnLetters(index) {
+  let letters = "";
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) letters = String.fromCharCode(65 + ((n - 1) % 26)) + letters;
+  return letters;
+}
+
+function listCells(cells) {
+  const names = cells.slice(0, 5).map(({ row, column }) => `${columnLetters(column)}${row + 1}`).join(", ");
+  return cells.length > 5 ? `${names} and ${cells.length - 5} more` : names;
+}
+
+// Excel rewrites a formula's spelling (case, spaces), never the cells it names.
+function formulaRefs(formula) {
+  return (String(formula).toUpperCase().match(/\$?[A-Z]{1,3}\$?\d{1,7}(?![\w(])/g) || []).join(" ");
+}
+
+// What a write would replace. `sent` and `before` cover the same cells.
+function findReplaced(sent, before, top, left) {
+  const replaced = [];
+  sent.forEach((row, r) => row.forEach((cell, c) => {
+    const old = before[r]?.[c] ?? "";
+    if (isUntouched(cell) || old === "" || old === cell) return;
+    replaced.push({ row: top + r, column: left + c, wasFormula: isFormula(old), staysFormula: isFormula(cell) });
+  }));
+  return replaced;
+}
+
+// Why a write must not happen, or "" when it may. Nothing filled is replaced when the
+// model said so, and a formula is never turned into a plain value unless it was asked for.
+function overwriteRefusal(allowOverwrite, replaced, address) {
+  if (allowOverwrite === true) return "";
+  const blocked = allowOverwrite === false ? replaced : replaced.filter((cell) => cell.wasFormula && !cell.staysFormula);
+  if (!blocked.length) return "";
+  const formulas = blocked.filter((cell) => cell.wasFormula);
+  const what = formulas.length ? `${listCells(formulas)} already ${formulas.length === 1 ? "holds a formula" : "hold formulas"}`
+    : `${listCells(blocked)} already ${blocked.length === 1 ? "holds something" : "hold something"}`;
+  return `Nothing was written to ${address}: ${what}. Say that it should be replaced if that is what you want.`;
+}
+
+// The block around a write that is compared before and after it.
+const NEARBY_CELLS = 10;
+const LAST_ROW = 1048575;
+const LAST_COLUMN = 16383;
+
+function nearbyBlock(top, left, rows, columns) {
+  const firstRow = Math.max(0, top - NEARBY_CELLS), firstColumn = Math.max(0, left - NEARBY_CELLS);
+  return { firstRow, firstColumn,
+    lastRow: Math.min(LAST_ROW, top + rows - 1 + NEARBY_CELLS),
+    lastColumn: Math.min(LAST_COLUMN, left + columns - 1 + NEARBY_CELLS) };
+}
+
+function blockRange(sheet, block) {
+  return sheet.getCell(block.firstRow, block.firstColumn).getBoundingRect(sheet.getCell(block.lastRow, block.lastColumn));
+}
+
+// Compares what was sent with what the sheet holds now: every written cell, and every cell
+// nearby that was not part of the write.
+function compareWrite({ sent, top, left, landed, landedValues, block, before, after }) {
+  const wrong = [], asText = [], formulasChanged = [], valuesChanged = [];
+  let formulasNearby = 0;
+  sent.forEach((row, r) => row.forEach((cell, c) => {
+    if (isUntouched(cell)) return;
+    const now = landed[r]?.[c] ?? "", at = { row: top + r, column: left + c };
+    if (isFormula(cell)) {
+      if (!isFormula(now) || formulaRefs(now) !== formulaRefs(cell)) wrong.push(at);
+      else if (landedValues[r]?.[c] === now) asText.push(at); // A cell formatted as text shows the formula itself.
+    } else if (typeof cell === "string") {
+      // Excel turns text such as "5" or a date into a number, so only a loss counts here.
+      if ((cell === "") !== (now === "") || isFormula(now)) wrong.push(at);
+    } else if (now !== cell && String(now).toLowerCase() !== String(cell).toLowerCase()) wrong.push(at);
+  }));
+  before.forEach((row, r) => row.forEach((old, c) => {
+    const at = { row: block.firstRow + r, column: block.firstColumn + c };
+    const inside = sent[at.row - top];
+    if (inside && at.column >= left && !isUntouched(inside[at.column - left])) return;
+    const now = after[r]?.[c] ?? "";
+    if (isFormula(old)) formulasNearby += 1;
+    if (old === now) return;
+    (isFormula(old) || isFormula(now) ? formulasChanged : valuesChanged).push(at);
+  }));
+  return { wrong, asText, formulasChanged, valuesChanged, formulasNearby };
+}
+
+function describeCheck({ wrong, asText, formulasChanged, valuesChanged, formulasNearby }) {
+  const lines = [];
+  if (wrong.length) lines.push(`Warning: ${listCells(wrong)} did not end up as sent. Check them, or use Undo.`);
+  if (asText.length) lines.push(`Warning: ${listCells(asText)} is formatted as text, so Excel shows the formula instead of its result.`);
+  if (formulasChanged.length) lines.push(`Warning: formulas next to this edit changed: ${listCells(formulasChanged)}. Check them, or use Undo.`);
+  if (valuesChanged.length) lines.push(`Note: values next to this edit changed too: ${listCells(valuesChanged)}. A formula that fills several cells can do that.`);
+  if (!lines.length) {
+    lines.push(formulasNearby
+      ? `Checked: the cells are as sent, and the ${formulasNearby === 1 ? "formula" : `${formulasNearby} formulas`} nearby did not change.`
+      : "Checked: the cells are as sent, and nothing nearby changed.");
+  }
+  return lines;
+}
+
 async function writeCellsAction(action) {
-  const values = normalizeMatrix(action.values || action.table);
+  const values = normalizeMatrix(action.values || action.table, null);
   if (!values.length) return null;
 
   return Excel.run(async (context) => {
     const start = rangeFromRef(context, action.start_cell || action.startCell);
-    const target = sizedRange(start, values.length, Math.max(...values.map((row) => row.length)));
-    target.load(["address", "formulas", "numberFormat"]);
+    const columns = Math.max(...values.map((row) => row.length));
+    const target = sizedRange(start, values.length, columns);
+    target.load(["address", "formulas", "numberFormat", "rowIndex", "columnIndex"]);
     target.worksheet.load("id");
     await context.sync();
+    const top = target.rowIndex, left = target.columnIndex;
     const record = { kind: "write_cells", address: target.address, worksheetId: target.worksheet.id,
       formulas: target.formulas.map((row) => [...row]), numberFormat: target.numberFormat.map((row) => [...row]) };
+
+    const replaced = findReplaced(values, record.formulas, top, left);
+    const refusal = overwriteRefusal(action.allow_overwrite, replaced, target.address);
+    if (refusal) throw Object.assign(new Error(refusal), { refused: true });
+
+    const block = nearbyBlock(top, left, values.length, columns);
+    const nearby = blockRange(target.worksheet, block);
+    nearby.load("formulas");
+    await context.sync();
+    const before = nearby.formulas.map((row) => [...row]);
+
     // In-place writes change content only. Keep fonts, fills, borders and layout
     // intact; explicit formatting actions remain separate non-undoable steps.
     target.values = values;
     target.numberFormat = record.numberFormat;
+    let checks;
     try {
       await context.sync();
-      target.load(["formulas", "numberFormat"]);
+      target.load(["formulas", "values", "numberFormat"]);
+      nearby.load("formulas");
       await context.sync();
       record.after = { formulas: target.formulas.map((row) => [...row]), numberFormat: target.numberFormat.map((row) => [...row]) };
+      // Undo puts back only the cells this write touched.
+      record.formulas = record.formulas.map((row, r) => row.map((cell, c) => (isUntouched(values[r][c]) ? null : cell)));
       state.undoStack.push(record);
       if (state.undoStack.length > 10) state.undoStack.shift();
+      checks = describeCheck(compareWrite({ sent: values, top, left, landed: record.after.formulas,
+        landedValues: target.values, block, before, after: nearby.formulas }));
     } catch (error) {
       pushNonUndoable("write whose completion could not be verified");
       throw error;
     }
-    return { status: `Wrote ${values.length} row(s) to ${target.address}. Existing formatting was preserved.`, address: target.address };
+    const lostFormulas = replaced.filter((cell) => cell.wasFormula);
+    const lines = [`Wrote ${values.length} row(s) to ${target.address}. Existing formatting was preserved.`];
+    if (lostFormulas.length) lines.push(`Replaced ${lostFormulas.length === 1 ? "the formula" : "formulas"} in ${listCells(lostFormulas)}. Undo brings ${lostFormulas.length === 1 ? "it" : "them"} back.`);
+    return { status: [...lines, ...checks].join(" "), address: target.address };
   });
 }
 
@@ -1272,6 +1396,12 @@ async function runWorkbookActions(result) {
       }
       if (action.type === "export") statusLines.push(await exportAction(action));
     } catch (error) {
+      if (error.refused) {
+        // What follows usually builds on this write (formatting it, totals below it).
+        const left = actions.length - actions.indexOf(action) - 1;
+        statusLines.push(left ? `${error.message} The ${left === 1 ? "step" : `${left} steps`} after it did not run either.` : error.message);
+        break;
+      }
       if (["create_sheet", "format_cells", "set_column_width", "set_row_height"].includes(action.type)) nonUndoableApplied = true;
       statusLines.push(`One step failed (${action.type}): ${error.message} — other changes were still applied.`);
     }

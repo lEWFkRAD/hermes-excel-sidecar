@@ -1,5 +1,6 @@
 // Rebases relative A1-style references inside formula strings by a row/column offset.
-// The model writes in-table formulas as if the table's top-left cell were A1
+// Used only for replies from an older gateway adapter, one that does not answer with formula_refs. There
+// the model writes in-table formulas as if the table's top-left cell were A1
 // (table-local); the broker shifts them to the real start_cell before writing, so
 // =B2*C2 written at Sheet1!H23 becomes =I24*J24. Absolute halves ($B$2, B$2, $B2)
 // and sheet-qualified refs (Sheet1!B5, 'Bank Rec'!A1) are never shifted.
