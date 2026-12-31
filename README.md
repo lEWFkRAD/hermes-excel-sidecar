@@ -101,6 +101,41 @@ in effect. Upload acceptance does not mean every page is included in model conte
   (shares this host's filesystem), or `docker` (mounted). Default is `native` off
   Windows.
 
+## Before you install
+
+What this plugin does on your computer and with your data:
+
+- **Workbook data goes to your model.** The selected cells, the sheet names and
+  used ranges, any cells the model asks to read, and the text of files you attach
+  are sent to the model your Hermes is set to use. If that is a cloud provider,
+  they leave your computer.
+- **Two local listeners.** The bridge (`127.0.0.1:8788`, or the next free port)
+  and the `excel` platform in your gateway (`127.0.0.1:8794`). Both accept only
+  local connections and need a token that the installer generates.
+- **The pane loads Office.js from Microsoft** (`appsforoffice.microsoft.com`), as
+  Excel add-ins must. The plugin has no telemetry.
+- **Enabling the plugin changes nothing outside Hermes.** The steps below happen
+  only when you run `hermes excel-sidecar install`:
+  - installs Node.js with `winget` if it is missing;
+  - runs two pinned Microsoft tools through `npx`: `office-addin-dev-certs@2.0.10`
+    and `office-addin-dev-settings@3.1.2`;
+  - creates a certificate authority for `localhost` and **adds it to the trusted
+    root certificates of your Windows user**. Office only opens the pane over
+    trusted HTTPS;
+  - registers the add-in with Office, and a Scheduled Task
+    (`Hermes_Excel_Bridge`) that keeps the bridge running from logon;
+  - restarts your Hermes gateway.
+- **`hermes excel-sidecar rollback` undoes this except for the certificate
+  authority**, which other Office add-ins may share. To remove that too, run
+  `npx office-addin-dev-certs@2.0.10 uninstall`.
+- **Files it keeps**: attached files for up to 7 days, CSV exports until you
+  delete them, and the last 12 turns of a workbook's chat in the pane's own storage.
+- **Optional document parsing** runs `wsl.exe` or `ssh`, only as far as you set
+  that up with the Docling settings below.
+
+It has been tested with simulated sheets and a real Hermes gateway. It has not
+been certified in every version of Excel; try it on a copy of a workbook first.
+
 ## Run
 
 Install the plugin directly from GitHub:
