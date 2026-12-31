@@ -7,7 +7,7 @@ bridge binds 127.0.0.1 only.
 ## Components
 
 ```
-Excel task pane (Office.js)  →  bridge :8788 (node, zero deps)  →  Hermes API server :8642/v1
+Excel task pane (Office.js)  →  bridge :8788 (node, zero deps)  →  excel platform in the Hermes gateway :8794
                                         ↘  Docling :8200 (document parsing, optional)
 ```
 
@@ -73,7 +73,7 @@ file-writing path and runs only on an explicit export action.
 
 | type | fields | executed by |
 |---|---|---|
-| `write_cells` | `start_cell`, `values`, `allow_overwrite`, `auto_format` | pane |
+| `write_cells` | `start_cell`, `values` (`null` = leave the cell alone, `""` = clear it), `allow_overwrite`, `auto_format` | pane |
 | `create_sheet` | `name`, `values` | pane |
 | `format_cells` | `range`, `style[]`, fonts/borders/number formats | pane |
 | `conditional_format` | `range`, `operator`, `value`, `value2?`, `fill_color`, `font_color` | pane |
@@ -102,22 +102,36 @@ prompt/history plus accumulated `tool_results`, `parsed_files`, and
 `loop_count + 1`. Maximum 5 rounds; at the budget the bridge instructs the
 model to answer with available data and strips further `read_range` actions.
 
-### Formula anchoring contract
+### Formula contract
 
-The model authors all in-table formulas **table-local**: as if the table's
-top-left cell were A1 (header row 1, first data row 2 → `=B2*C2`,
-`=SUM(D2:D4)`). The bridge rebases relative references to the resolved
-`start_cell` in `normalizeActions` (see `broker/formula-rebase.mjs`):
+The model writes formulas with the **real cell names** of the sheet they go
+into: a formula placed in H24 that multiplies I24 by J24 is `=I24*J24`. The
+bridge and the pane pass it through unchanged. `write_cells` must name its
+`start_cell`.
 
-- `$`-anchored halves never shift (`$B$2` fixed, `B$2` shifts column only).
-- Sheet-qualified refs and ranges (`Sheet1!B5`, `'Bank Rec'!A1:B5`) never shift.
-- String literals (`"See B2"`) pass through untouched.
-- A ref that would leave the grid is left unchanged rather than clamped.
-- `create_sheet` tables anchor at A1 (no shift). When the model omits
-  `start_cell` on `write_cells`, the bridge anchors at the user's selection.
+The two halves agree on this in every request. The bridge sends
+`formula_refs: "sheet"`, the adapter then gives the model the real-cell
+instruction and answers with `formula_refs: "sheet"`.
 
-This is the **single** rebasing layer. The pane writes `values` verbatim;
-adding a second translation layer double-shifts formulas.
+An adapter that does not answer with that field is an older one, whose model was
+told to count from the table's own top-left cell. Only then does the bridge shift
+relative references to `start_cell` (`broker/formula-rebase.mjs`): `$`-anchored
+halves, sheet-qualified references and string literals stay as they are. An older
+bridge does not send the field, and the adapter then gives the old instruction.
+So a half-finished update still puts formulas in the right cells.
+
+### Write contract
+
+- `null`, or a row shorter than the others, leaves the existing cell alone. `""` clears it.
+- `allow_overwrite: false` refuses the whole write if it would replace any content.
+- Without `allow_overwrite`, putting a plain value over an existing formula is
+  refused. Replacing a formula with another formula, or a value with anything, is allowed.
+- A refused write changes nothing, and the later actions of the same answer do
+  not run.
+- After a write the pane re-reads the cells and compares them with what was
+  sent, and compares the formulas within ten cells around the write with those
+  from before. Differences are reported, not repaired.
+- Undo restores only the cells the write touched.
 
 ## Model contract (system prompt, enforced bridge-side)
 
@@ -137,9 +151,10 @@ adding a second translation layer double-shifts formulas.
   coded around. (Legacy `execute_office_js` replies are surfaced as an
   `unsupported` note, never run.)
 - Workbook changes happen ONLY through actions. The agent must not use its own
-  tools or filesystem. **Deployment requirement:** run the API server platform
-  with file/terminal/code-execution toolsets disabled (hermes-agent config:
-  `platform_toolsets.api_server` — keep cognitive toolsets like memory/vision).
+  tools or filesystem. The plugin's `llm_request` middleware narrows workbook
+  turns to `excel_response`. Where Hermes keeps plugin tools behind its
+  `tool_call` bridge, the middleware narrows that bridge to `excel_response`.
+- The first valid `excel_response` of a request stands. Repeats are ignored.
 - Never invent, estimate, or placeholder financial numbers; missing data is
   reported, not filled in.
 - Attached file text arrives pre-extracted; the model must not claim it cannot
@@ -147,10 +162,10 @@ adding a second translation layer double-shifts formulas.
 
 ## Verification
 
-- `node --test broker/server.test.mjs` — 30 unit tests over parsing, normalization, prompt assembly, and
-  the formula-rebase module (the H23 regression and conditional_format normalization are pinned).
+- `npm test` — bridge, task pane and `test/right-cells.test.mjs`: simulated sheets that
+  check which cells a write changed and that the neighbours did not.
 - `node broker/smoke.mjs` — live cases against a running bridge: health, A1 table,
-  H23 anchor regression, multi-turn, the medium multi-action build, and export.
+  H23 placement, multi-turn, the medium multi-action build, and export.
 - `node broker/debug-llm.mjs <body.json>` — dump the raw model reply for a
   saved request body.
 

@@ -125,7 +125,7 @@ async function testAnchorH23(hermesOk) {
     }
     const formulas = formulasOf(action);
     assert("anchor.has-formulas", formulas.length > 0, "no formulas in write_cells values");
-    // The bug wrote A1-relative refs (B2/C2/D2) at H23; rebased refs must point at H23+.
+    // Formulas for a table at H23 must name cells at H23 and beyond, not B2/C2/D2.
     const bad = formulas.filter((f) => /\b[A-G]?[BCD]2\b/.test(f) || /=B2|=C2|=D2|\(B2|\(C2|\(D2|\*B2|\*C2|\*D2/.test(f));
     const rebased = formulas.some((f) =>
       (f.match(/[A-Z]+[0-9]+/g) || []).some((ref) => {

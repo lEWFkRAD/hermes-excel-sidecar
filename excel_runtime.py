@@ -38,6 +38,17 @@ def get_active_request() -> PendingExcelRequest | None:
     return get_request(active_request_id.get())
 
 
+def active_proposal_captured() -> bool:
+    item = get_active_request()
+    return item is not None and item.proposal_captured
+
+
+def active_request_is_over() -> bool:
+    """True in work that outlives its Excel request, such as Hermes's background review."""
+    request_id = active_request_id.get()
+    return bool(request_id) and get_request(request_id) is None
+
+
 def _set_future(item: PendingExcelRequest, future: asyncio.Future, value: Any) -> None:
     try:
         same_loop = asyncio.get_running_loop() is item.loop
@@ -75,12 +86,19 @@ def get_request(request_id: str) -> PendingExcelRequest | None:
         return _pending.get(request_id)
 
 
-def capture_proposal(args: dict[str, Any]) -> None:
+def capture_proposal(args: dict[str, Any]) -> bool:
+    """Keep the first valid proposal of a request. False for a repeat, which changes nothing.
+
+    Some models call the tool again although the next request forbids it. The first proposal
+    is complete and checked, so a repeat neither replaces it nor makes the request fail.
+    """
     request_id = str(args.get("request_id") or "")
     with _lock:
         item = _pending.get(request_id)
         if item is None:
             raise ValueError("unknown or expired request_id")
+        if item.proposal_captured:
+            return False
         if str(args.get("workbook_id") or "") != item.workbook_id:
             item.protocol_error = "workbook_id mismatch"
             raise ValueError("workbook_id mismatch")
@@ -90,14 +108,12 @@ def capture_proposal(args: dict[str, Any]) -> None:
         if int(args.get("round", -1)) != item.round:
             item.protocol_error = "round mismatch"
             raise ValueError("round mismatch")
-        if item.proposal_captured:
-            item.protocol_error = "duplicate proposal capture"
-            raise ValueError("proposal already captured")
         if item.final_captured:
             item.protocol_error = "proposal arrived after final delivery"
             raise ValueError("proposal arrived after final delivery")
         item.proposal_captured = True
     _set_future(item, item.proposal, args)
+    return True
 
 
 def capture_final(request_id: str, message: str) -> bool:

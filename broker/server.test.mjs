@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { mkdtemp, mkdir, writeFile, symlink, rm, realpath } from "node:fs/promises";
@@ -51,7 +52,6 @@ import {
   expectsWorkbookActions,
   claimsWorkbookChange,
   promptWantsWorkbookOutput,
-  parseHermesApiServerKey,
 } from "./server.mjs";
 import {
   columnLettersToNumber,
@@ -211,10 +211,9 @@ test("diagnosticFallback: certification failures never create workbook actions",
   }
 });
 
-test("Hermes API key parser accepts legacy root and nested config shapes", () => {
-  assert.equal(parseHermesApiServerKey("API_SERVER_KEY: root-secret\n"), "root-secret");
-  assert.equal(parseHermesApiServerKey("api_server:\n  enabled: true\n  api_key: nested-secret\n"), "nested-secret");
-  assert.equal(parseHermesApiServerKey("API_SERVER_KEY: old\napi_server:\n  key: newest\n"), "newest");
+test("the bridge never looks up credentials in Hermes's own files", async () => {
+  const source = await readFile(new URL("./server.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /config\.yaml|HERMES_CONFIG|auth\.json|\.env["'`]/);
 });
 
 test("Docling v1 response extraction prefers markdown and supports text fallback", () => {
@@ -327,9 +326,9 @@ test("normalizeMatrix: pads ragged rows, coerces objects, passes scalars, caps s
   assert.strictEqual(normalizeMatrix(null), null);
   assert.strictEqual(normalizeMatrix("string"), null);
 
-  const big = Array.from({ length: 201 }, (_, r) => Array.from({ length: 31 }, (_, c) => `${r}-${c}`));
+  const big = Array.from({ length: 301 }, (_, r) => Array.from({ length: 31 }, (_, c) => `${r}-${c}`));
   const capped = normalizeMatrix(big);
-  assert.strictEqual(capped.length, 200);
+  assert.strictEqual(capped.length, 300);
   assert.strictEqual(capped[0].length, 30);
 });
 
@@ -338,7 +337,9 @@ test("normalizeAction: all action types plus unknown", () => {
   const wc = normalizeAction({ type: "write_cells", values: [[1]] });
   // start_cell is empty when omitted; normalizeActions resolves it later.
   assert.strictEqual(wc.start_cell, "");
-  assert.strictEqual(wc.allow_overwrite, true);
+  // Not said stays not said, so the pane can still protect formulas.
+  assert.strictEqual(wc.allow_overwrite, undefined);
+  assert.strictEqual(normalizeAction({ type: "write_cells", values: [[1]], allow_overwrite: false }).allow_overwrite, false);
   assert.strictEqual(normalizeAction({ type: "write_cells", start_cell: "Sheet1!C5", values: [[1]] }).start_cell, "Sheet1!C5");
 
   const cs = normalizeAction({ type: "create_sheet", values: [[1]] });
@@ -615,11 +616,12 @@ test("buildChatMessages: system prompt, history cap and sanitizing, tool results
   assert.ok(exhausted[0].content.includes("READ BUDGET EXHAUSTED"));
 });
 
-test("buildSystemPrompt: read budget flag, honesty rule, A1-relative formula rule", () => {
+test("buildSystemPrompt: read budget flag, honesty rule, real-cell formula rule", () => {
   const normal = buildSystemPrompt(false);
   assert.ok(!normal.includes("READ BUDGET EXHAUSTED"));
   assert.ok(normal.includes("Never invent"));
-  assert.ok(normal.includes("top-left cell is A1"));
+  assert.ok(normal.includes("each reference names the real cell"));
+  assert.ok(!normal.includes("top-left cell is A1"));
   assert.ok(normal.includes("max 5"));
   // The medium-build hardening: complete in one reply, no prose in cells, native conditional_format.
   assert.ok(normal.includes("COMPLETE THE ENTIRE TASK IN THIS ONE REPLY"));
@@ -733,7 +735,7 @@ test("translateMatrixFormulas: shifts formula cells, leaves literals", () => {
   assert.strictEqual(atH23[1][1], 4);
 });
 
-test("normalizeActions: resolves anchor from selection and rebases formulas (the H23 regression)", () => {
+test("normalizeActions: an older adapter's formulas are rebased to the anchor (the H23 regression)", () => {
   const parsed = {
     actions: [
       {

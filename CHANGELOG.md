@@ -5,7 +5,40 @@ Versioning and uses GitHub Releases for distributable plugin archives.
 
 ## [Unreleased]
 
-## September 30 hardening
+## [0.2.0] - 2026-12-31
+
+### Right cells
+
+- Formulas now go in with the cell names the model wrote. Before, the bridge
+  shifted them, so a formula that already named the right cells ended up
+  pointing at others. Bridge and adapter agree on this per request, so an
+  updated half still works with an older one.
+- A write no longer erases neighbours. Short rows and `null` leave a cell alone;
+  only an empty string clears it.
+- `allow_overwrite: false` is now obeyed, and putting a plain value over an
+  existing formula needs explicit permission. A refused write changes nothing and
+  names the cells.
+- After a write the pane compares the cells with what was sent and the formulas
+  around it with what was there before, and reports both.
+- Undo restores only the cells a write touched.
+- The model is told that it sees addresses, not contents, and has to read the
+  cells it is going to use in a formula.
+- Writes of up to 300 rows by 30 columns are no longer cut to 200 rows.
+
+### Works on an unmodified Hermes
+
+- The plugin loads again: a repeated key in `plugin.yaml` made Hermes refuse it.
+- Workbook chat no longer needs a patched Hermes. When Hermes keeps
+  `excel_response` behind its `tool_call` bridge, the plugin uses that bridge.
+  The companion patch and its folder are gone.
+- Tool choice is sent in the form Anthropic's API expects when that is the provider.
+- A repeated `excel_response` no longer fails the whole request.
+
+### Removed
+
+- The bridge no longer reads an API key from Hermes' `config.yaml`.
+
+### September 30 hardening
 
 Typed attachment requests receive fair previews for every file and can request up
 to four additional 8,000-character excerpts using `read_attachment` (file_id,
@@ -37,8 +70,6 @@ Physical Office version/locale tests and browser certificate trust remain requir
 
 ### Fixed
 
-- Declare the registered llm_request middleware in the plugin manifest.
-
 - Declare and check the ExcelApi 1.1 baseline, use compatible bounded-range and
   worksheet lookup APIs, and preflight optional operations before any mutations.
   New-sheet presentation skips unavailable automatic autofit/freeze features.
@@ -58,16 +89,11 @@ Physical Office version/locale tests and browser certificate trust remain requir
   selections, while retaining the original selection dimensions.
 - Typed Excel chat preserves request correlation across validation retries,
   uses provider-appropriate tool choice, and gives precise action-schema errors.
-- Model instructions retain the selected destination and formula anchoring;
+- Model instructions retain the selected destination;
   smoke scenarios use isolated request and conversation identities.
 - Rollback matches exact script paths, retains profile ownership safeguards,
   and verifies the payload path and stopped supervisor before deletion.
 - Rollback process enumeration works with Windows PowerShell 5.1 generic lists.
-
-### Runtime requirement
-
-- `excel_response` requires Hermes `always_visible` tool registration and
-  discovery support. See `compat/README.md` for the companion patch and tests.
 
 ### Added
 
@@ -92,9 +118,7 @@ Physical Office version/locale tests and browser certificate trust remain requir
   registration, shortcuts, and payload are quiescent and removed.
 - Unicode-safe launchers preserve non-ASCII profile and install paths.
 
-## [0.2.0] - Unreleased
-
-### Added
+### Added in the first standalone package
 
 - Independently installable Hermes plugin entry point and CLI lifecycle.
 - Authenticated, loopback-only Office.js bridge with structured workbook actions.

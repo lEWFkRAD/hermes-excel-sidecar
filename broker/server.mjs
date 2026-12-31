@@ -68,7 +68,8 @@ const allowedOrigins = new Set([
 
 const llmBaseUrl = (process.env.HERMES_EXCEL_LLM_BASE_URL || "http://127.0.0.1:8642/v1").replace(/\/$/, "");
 const llmModel = process.env.HERMES_EXCEL_LLM_MODEL || "hermes-agent";
-const llmApiKey = process.env.HERMES_EXCEL_LLM_API_KEY || readHermesApiServerKey() || "local";
+// Only the manual --check-hermes probe uses this key. It is never looked up in Hermes's own files.
+const llmApiKey = process.env.HERMES_EXCEL_LLM_API_KEY || "local";
 const llmTimeoutMs = Number(process.env.HERMES_EXCEL_LLM_TIMEOUT_MS || 180000);
 const llmRequestBudgetMs = Number(process.env.HERMES_EXCEL_LLM_REQUEST_BUDGET_MS || 420000);
 const llmMaxTokens = Number(process.env.HERMES_EXCEL_LLM_MAX_TOKENS || 8000);
@@ -155,14 +156,6 @@ function defaultDataDir() {
   return path.join(xdg, "hermes-excel-addin");
 }
 
-// Where the Hermes gateway writes its config.yaml, per platform.
-function hermesConfigPath() {
-  if (process.env.HERMES_CONFIG) return process.env.HERMES_CONFIG;
-  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA || "", "hermes", "config.yaml");
-  if (process.platform === "darwin") return path.join(process.env.HOME || "", "Library", "Application Support", "hermes", "config.yaml");
-  const xdg = process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || "", ".config");
-  return path.join(xdg, "hermes", "config.yaml");
-}
 const iconPng = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAIklEQVR42mP8z8Dwn4ECwESJ5lEDRg0YNWDUgFEDBgAxygQh6tKGxAAAAABJRU5ErkJggg==",
   "base64",
@@ -176,42 +169,6 @@ const mime = {
   ".png": "image/png",
   ".json": "application/json; charset=utf-8",
 };
-
-function readHermesApiServerKey() {
-  const configPath = hermesConfigPath();
-  if (!configPath || !existsSync(configPath)) return "";
-
-  try {
-    const text = readFileSync(configPath, "utf8");
-    return parseHermesApiServerKey(text);
-  } catch {}
-
-  return "";
-}
-
-function parseHermesApiServerKey(text) {
-    const lines = text.split(/\r?\n/);
-    const matches = [];
-    for (const line of lines) {
-      const key = line.match(/^API_SERVER_KEY:\s*['"]?([^'"\r\n#]+)['"]?/);
-      if (key?.[1]) matches.push(key[1].trim());
-    }
-    for (let index = 0; index < lines.length; index += 1) {
-      const section = lines[index].match(/^(\s*)api_server:\s*$/);
-      if (!section) continue;
-      const sectionIndent = section[1].length;
-      for (let next = index + 1; next < lines.length; next += 1) {
-        const line = lines[next];
-        if (!line.trim() || line.trim().startsWith("#")) continue;
-        const indent = line.match(/^(\s*)/)?.[1].length || 0;
-        if (indent <= sectionIndent) break;
-        const key = line.match(/^\s*(?:key|api_key):\s*['"]?([^'"\r\n#]+)['"]?/);
-        if (key?.[1]) matches.push(key[1].trim());
-      }
-    }
-    if (matches.length) return matches.at(-1);
-    return "";
-}
 
 // CORS is an allowlist, never "*". A same-origin request (the pane fetching the
 // bridge that served it) sends no Origin and needs no ACAO; a cross-origin request
@@ -1171,19 +1128,25 @@ function extractJsonObject(text) {
   return null;
 }
 
-function normalizeMatrix(matrix) {
+// The same limits the excel_response tool accepts, so no accepted row is dropped here.
+const MAX_MATRIX_ROWS = 300;
+const MAX_MATRIX_COLUMNS = 30;
+
+// `fill` completes short rows. A write into an existing sheet passes null, which Excel
+// takes as "leave this cell alone"; an empty string would erase whatever is there.
+function normalizeMatrix(matrix, fill = "") {
   if (!Array.isArray(matrix)) return null;
   const rows = matrix
     .filter((row) => Array.isArray(row))
-    .slice(0, 200)
+    .slice(0, MAX_MATRIX_ROWS)
     .map((row) =>
-      row.slice(0, 30).map((cell) =>
+      row.slice(0, MAX_MATRIX_COLUMNS).map((cell) =>
         cell === null || ["string", "number", "boolean"].includes(typeof cell) ? cell : String(cell),
       ),
     );
   const width = Math.max(0, ...rows.map((row) => row.length));
   for (const row of rows) {
-    while (row.length < width) row.push("");
+    while (row.length < width) row.push(fill);
   }
   return rows.length ? rows : null;
 }
@@ -1292,14 +1255,15 @@ function normalizeAction(action) {
   if (!action || typeof action !== "object") return null;
   const type = String(action.type || "");
   if (type === "write_cells") {
-    const values = normalizeMatrix(action.values || action.table);
+    const values = normalizeMatrix(action.values || action.table, null);
     if (!values) return null;
     return {
       type,
       // Empty when omitted; normalizeActions resolves it to the selection or A1.
       start_cell: String(action.start_cell || action.startCell || ""),
       values,
-      allow_overwrite: action.allow_overwrite !== false,
+      // Three states: true, false, and not said. The pane still protects formulas when it was not said.
+      allow_overwrite: typeof action.allow_overwrite === "boolean" ? action.allow_overwrite : undefined,
       auto_format: typeof action.auto_format === "boolean" ? action.auto_format : undefined,
     };
   }
@@ -1466,7 +1430,7 @@ function normalizeAction(action) {
 function legacyWriteToActions(write, body) {
   if (!write || typeof write !== "object") return [];
   const mode = String(write.mode || "none");
-  const values = normalizeMatrix(write.values || write.table);
+  const values = normalizeMatrix(write.values || write.table, mode === "selection" ? null : "");
   if (!values || mode === "none") return [];
   if (mode === "new_sheet") {
     return [{ type: "create_sheet", name: write.name || "Hermes Output", values }];
@@ -1477,15 +1441,24 @@ function legacyWriteToActions(write, body) {
   return [];
 }
 
+// Sent with every request so an updated adapter knows this bridge leaves real cell
+// references alone, and expected back on replies written that way.
+const FORMULA_REFS = "sheet";
+
 function normalizeActions(parsed, body) {
   const actions = Array.isArray(parsed?.actions)
     ? parsed.actions.map(normalizeAction).filter(Boolean)
     : legacyWriteToActions(parsed?.write, body);
-  // Resolve the write anchor (selection when the model omitted start_cell) and
-  // rebase A1-authored formulas to it. create_sheet always lands at A1.
+  // Resolve the write anchor (selection when the model omitted start_cell).
+  // formula_refs "sheet" is set by the gateway adapter, never by the model: the formulas
+  // already name the real cells, so moving them would point them at the wrong ones.
+  // An older adapter does not set it and still counts from A1; only then are they rebased.
+  // create_sheet always lands at A1, so it is never rebased.
+  const realCells = parsed?.formula_refs === FORMULA_REFS;
   for (const action of actions) {
     if (action.type === "write_cells") {
       action.start_cell = action.start_cell || body?.selection?.address || "A1";
+      if (realCells) continue;
       const { rowOffset, colOffset } = anchorFromAddress(action.start_cell);
       action.values = translateMatrixFormulas(action.values, rowOffset, colOffset);
     }
@@ -1845,7 +1818,7 @@ function buildSystemPrompt(loopBudgetExhausted) {
     "The user's workbook is already open in Excel in front of them. You cannot touch the filesystem: do NOT create, save, or write any files, and do NOT use any of your own tools. The ONLY way to change the workbook is to return actions in the JSON reply; the Excel add-in executes them in the open workbook.",
     "Return JSON only. No markdown.",
     "The JSON schema is:",
-    '{"message":"short user-facing reply","actions":[{"type":"write_cells","start_cell":"Sheet1!A1","values":[["matrix"]],"allow_overwrite":true,"auto_format":true},{"type":"create_sheet","name":"Sheet Name","values":[["matrix"]]},{"type":"format_cells","range":"Sheet Name!A1:D1","style":["header"],"auto_fit":true},{"type":"conditional_format","range":"Sheet Name!G2:G31","operator":"lessThan","value":0.25,"fill_color":"#FFC7CE","font_color":"#9C0006"}]}',
+    '{"message":"short user-facing reply","actions":[{"type":"write_cells","start_cell":"Sheet1!A1","values":[["matrix"]],"allow_overwrite":false,"auto_format":true},{"type":"create_sheet","name":"Sheet Name","values":[["matrix"]]},{"type":"format_cells","range":"Sheet Name!A1:D1","style":["header"],"auto_fit":true},{"type":"conditional_format","range":"Sheet Name!G2:G31","operator":"lessThan","value":0.25,"fill_color":"#FFC7CE","font_color":"#9C0006"}]}',
     "Structural operations (use these instead of any custom code; one action each): "
       + '{"type":"merge_cells","range":"A1:D1","across":false}, {"type":"unmerge_cells","range":"A1:D1"}, '
       + '{"type":"insert_rows","sheet":"Sheet1","at":3,"count":2}, {"type":"delete_rows","sheet":"Sheet1","at":3,"count":2}, '
@@ -1857,14 +1830,15 @@ function buildSystemPrompt(loopBudgetExhausted) {
       + '{"type":"clear_range","range":"A1:D20","target":"contents"}.',
     'A read action is also available: {"type":"read_range","range":"Sheet Name!A1:D200","reason":"short why"}.',
     "COMPLETE THE ENTIRE TASK IN THIS ONE REPLY. You get no follow-up turn except to receive read_range results you explicitly request. Never say you will continue 'in a couple of actions', 'next', or 'then' — emit every action the task needs right now, in this single actions array.",
-    "Each cell value must be short — a label, a number, or a formula. Formulas are encouraged (see the A1-relative formula rule below); the only limit is on prose, not on formulas or numbers. NEVER put a sentence, explanation, or multi-clause note (more than ~40 characters of prose) inside a cell, and never build a 'QA Notes' block out of long prose rows — that corrupts the output and makes the model stop mid-reply. If the user wants a QA note, keep it to a few short cells or put the explanation in the 'message' field instead of in the sheet.",
+    "Each cell value must be short — a label, a number, or a formula. Formulas are encouraged (see the formula rule below); the only limit is on prose, not on formulas or numbers. NEVER put a sentence, explanation, or multi-clause note (more than ~40 characters of prose) inside a cell, and never build a 'QA Notes' block out of long prose rows — that corrupts the output and makes the model stop mid-reply. If the user wants a QA note, keep it to a few short cells or put the explanation in the 'message' field instead of in the sheet.",
     "Use conditional_format (NOT execute_office_js) to highlight cells by value, e.g. Margin % below a threshold. operator is one of lessThan, lessThanOrEqual, greaterThan, greaterThanOrEqual, equalTo, notEqualTo, between, notBetween. For percentage columns the underlying cell value is a decimal, so 'below 25%' means value 0.25 (not 25). fill_color/font_color are hex; default is light-red fill #FFC7CE with dark-red font #9C0006.",
     "There is NO arbitrary-code action. For any structural change (merge, insert/delete rows or columns, column width, row height, freeze panes, autofit, sort, clear, rename or delete a sheet) use the matching structured action above. If a request truly cannot be expressed with the available actions, say so plainly in the message and make no changes — never emit code.",
     "When you need cell data that was not provided (another worksheet, a wider range), return ONLY read_range actions (max 5) plus a one-line message; the add-in will run the reads and call you again with the data under TOOL RESULTS. Then give the final answer with write actions.",
     "The workbook context lists every sheet with its used range; you may read from any of them.",
     "Never invent, estimate, or placeholder financial numbers. If data is missing and cannot be read, state exactly what is missing.",
     "Never claim you created, populated, or wrote anything unless THIS reply includes the actions that do it. A success message with an empty actions array is a failure: the add-in writes nothing without actions.",
-    "Formulas you put inside a values matrix must be written as if the table's top-left cell is A1 (header in row 1, first data row in row 2): e.g. a Total in the first data row is =B2*C2 and a column total is =SUM(D2:D4). The add-in automatically relocates these to wherever the table is placed. Do not try to guess the absolute anchor yourself.",
+    "Write every formula exactly as it must stand in the sheet: each reference names the real cell. Example: data in C5:D7 and a new column E give =C5*D5 in E5, and a total below it in E8 is =SUM(E5:E7). Nothing moves references afterwards. A sheet made with create_sheet starts at A1, so its formulas count from A1 of that new sheet.",
+    "In write_cells values, null leaves a cell as it is and an empty string clears it. Set allow_overwrite to true only when the user asked to change cells that already hold something; otherwise set it to false and the add-in refuses to replace existing content.",
     "Choose create_sheet for a brand-new report/schedule/export that should stand alone. Choose write_cells to add to or edit the sheet the user is on; omit start_cell to write at the user's current selection, or set start_cell explicitly (e.g. Sheet1!A1).",
     "Use actions whenever the user asks you to create, edit, format, populate, reconcile, match, or write spreadsheet output.",
     "Use create_sheet for new reports, schedules, balance sheets, exports, and generated tables.",
@@ -1876,7 +1850,7 @@ function buildSystemPrompt(loopBudgetExhausted) {
     "Keep numeric/accounting output compact and presentation-ready.",
     "Formatting conventions: default font Arial 10; first rows of tables should be header style; totals should use total-row; hardcoded/input assumptions should be blue font or input style; formulas should stay black; linked values may be green.",
     "Prefer formulas over hardcoded totals. Include headers in row 1. Use currency or number formats on numeric columns and autofit columns.",
-    "Keep generated grids compact: maximum 30 columns and 200 rows; ordinary accounting schedules should usually be 4 to 8 columns.",
+    "Keep generated grids compact: maximum 30 columns and 300 rows; ordinary accounting schedules should usually be 4 to 8 columns.",
     "Never represent a report as one long row. Use normal row records, one worksheet row per logical line.",
     "For balance sheets, use rows like ['Cash',100000,'Accounts Payable',50000], not hundreds of blank columns.",
     "Attached files may include extracted_text from Docling. Use it as source evidence for summaries, schedules, matching, tie-outs, and workbook edits.",
@@ -1990,7 +1964,7 @@ async function callHermesPlatform(body, { signal, fetchImpl = fetch } = {}) {
       if (attempt) body.request_id = `excel-read-${randomUUID()}`;
       const response = await fetchImpl(excelAdapterUrl, { method: "POST",
         headers: { "content-type": "application/json", ...(excelAdapterToken ? { "x-excel-token": excelAdapterToken } : {}) },
-        body: JSON.stringify({ request_id: String(body.request_id || randomUUID()),
+        body: JSON.stringify({ request_id: String(body.request_id || randomUUID()), formula_refs: FORMULA_REFS,
           workbook_id: String(body.workbook_id || "legacy-workbook"),
           conversation_id: String(body.conversation_id || body.workbook_id || "legacy-conversation"),
           round: Number(body.loop_count || body.round || 0), prompt: String(body.prompt || ""),
@@ -2009,7 +1983,8 @@ async function callHermesPlatform(body, { signal, fetchImpl = fetch } = {}) {
         // without retrieval requests may be applied by the pane.
         continue;
       }
-      const actions = removeSatisfiedReadActions(normalizeActions(captured.proposal, body), body.tool_results);
+      const actions = removeSatisfiedReadActions(
+        normalizeActions({ ...captured.proposal, formula_refs: captured.formula_refs }, body), body.tool_results);
       const files = reader.summaries();
       return { message: String(captured.message || captured.proposal.message || "Workbook actions ready."),
         actions, files, source: "hermes-platform",
@@ -2080,6 +2055,7 @@ async function callHermesModel(body, { signal, post: injectedPost } = {}) {
         },
         body: JSON.stringify({
           request_id: requestId,
+          formula_refs: FORMULA_REFS,
           workbook_id: workbookId,
           conversation_id: conversationId,
           round,
@@ -2095,7 +2071,8 @@ async function callHermesModel(body, { signal, post: injectedPost } = {}) {
       if (!parsed || typeof parsed !== "object") throw new Error("Excel adapter returned no proposal");
       const result = {
         message: String(captured.message || parsed.message || "Workbook actions ready."),
-        actions: removeSatisfiedReadActions(normalizeActions(parsed, body), body.tool_results),
+        actions: removeSatisfiedReadActions(
+          normalizeActions({ ...parsed, formula_refs: captured.formula_refs }, body), body.tool_results),
         files: fileSummary,
         source: "hermes-platform",
       };
@@ -2163,7 +2140,7 @@ async function callHermesModel(body, { signal, post: injectedPost } = {}) {
     if (messageRefusesReadableFile(parsed.message, body)) {
       return readableFileAnswer(body, "the model tried to refuse a file that the local parser already read");
     }
-    let actions = normalizeActions(parsed, body);
+    let actions = normalizeActions({ ...parsed, formula_refs: FORMULA_REFS }, body);
     if (Number(body.loop_count || 0) >= MAX_READ_ROUNDS) {
       actions = actions.filter((action) => action.type !== "read_range");
     }
@@ -2182,7 +2159,7 @@ async function callHermesModel(body, { signal, post: injectedPost } = {}) {
       ]);
       const retryParsed = extractJsonObject(retryContent);
       if (retryParsed && typeof retryParsed === "object") {
-        let retryActions = normalizeActions(retryParsed, body);
+        let retryActions = normalizeActions({ ...retryParsed, formula_refs: FORMULA_REFS }, body);
         if (Number(body.loop_count || 0) >= MAX_READ_ROUNDS) {
           retryActions = retryActions.filter((action) => action.type !== "read_range");
         }
@@ -2454,7 +2431,7 @@ async function checkHermesEndpoint() {
   if (!response.ok) {
     const hint =
       response.status === 401 && llmApiKey === "local"
-        ? ` — the api_server key autodetect found nothing at ${hermesConfigPath()}; set HERMES_EXCEL_LLM_API_KEY explicitly`
+        ? " — set HERMES_EXCEL_LLM_API_KEY to your api_server key for this check"
         : "";
     throw new Error(
       `Hermes API Server check failed: HTTP ${response.status} ${await response.text().catch(() => "")}${hint}`,
@@ -2630,8 +2607,6 @@ export {
   resolveContainedNativePath,
   fetchJsonWithTimeout,
   healthStatus,
-  readHermesApiServerKey,
-  parseHermesApiServerKey,
   normalizeOwnerIdentity,
   adapterOwnerContractMatches,
   isProfileSensitiveApiRequest,
