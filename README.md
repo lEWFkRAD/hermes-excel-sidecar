@@ -273,6 +273,12 @@ The root `package.json` supplies validation commands only; the bridge retains
 zero runtime npm dependencies. Run the same required checks as CI with
 `npm run validate`.
 
+## Thanks
+
+To **Rylin**, who asked how the plugin makes sure an edit changes the right cells
+and leaves nearby formulas alone. That question led to the cell checks in 0.2.0,
+and Rylin's test workbook uncovered a wrong-row edit that is now fixed.
+
 ## Notes
 
 - Attachment temp files and explicit CSV exports land under `HERMES_EXCEL_DATA_DIR`

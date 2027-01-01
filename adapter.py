@@ -342,8 +342,10 @@ class ExcelAdapter(BasePlatformAdapter):
             "Before you write a formula or answer from cells you have not been shown, return only "
             "read_range actions for them, headings included; their contents then arrive in "
             "context.tool_results. Never guess which column holds what. "
-            "For write_cells, use context.selection.address as the destination unless the user "
-            "explicitly requests another location. "
+            "Take the destination of write_cells from the request. When the request names an item, row, column, "
+            "heading, cell or sheet, write to the cell it names, even when a different cell is selected: read the sheet, "
+            "find the row and the column, and check that the row's label is the one the user named. Only when the "
+            "request does not say where, such as 'here' or a new table, use context.selection.address. "
             "Do not substitute A1 for a non-A1 selection. "
             + (REAL_CELL_FORMULAS if real_cells else TABLE_LOCAL_FORMULAS) +
             "Write only the cells that must change. In write_cells.values, null leaves a cell as it is "

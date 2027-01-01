@@ -21,6 +21,9 @@ Versioning and uses GitHub Releases for distributable plugin archives.
 - After a write the pane compares the cells with what was sent and the formulas
   around it with what was there before, and reports both.
 - Undo restores only the cells a write touched.
+- A request that names an item is written to that item's row, even when a cell in
+  another row is selected. Before, "change the widget status" could change the
+  selected row instead. Thanks to Rylin, whose test workbook brought this to light.
 - The model is told that it sees addresses, not contents, and has to read the
   cells it is going to use in a formula.
 - Writes of up to 300 rows by 30 columns are no longer cut to 200 rows.

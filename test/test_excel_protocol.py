@@ -501,6 +501,8 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         for text in asked:
             self.assertIn("null leaves a cell as it is", text)
             self.assertIn("Never guess which column holds what", text)
+            # Live runs wrote to the selected row instead of the named one without this.
+            self.assertIn("write to the cell it names, even when a different cell is selected", text)
 
     async def test_owner_swap_after_long_turn_withholds_proposal(self):
         async def handler(event):
