@@ -23,7 +23,8 @@ Versioning and uses GitHub Releases for distributable plugin archives.
 - Undo restores only the cells a write touched.
 - A request that names an item is written to that item's row, even when a cell in
   another row is selected. Before, "change the widget status" could change the
-  selected row instead. Thanks to Rylin, whose test workbook brought this to light.
+  selected row instead. Thanks to
+  [Rylin](https://github.com/rylinjames), whose test workbook brought this to light.
 - In a workbook with several sheets, every cell, range and sheet change has to name
   its sheet. An answer that leaves it out is sent back to the model and never
   reaches the workbook. Before, it landed on whichever sheet was open.

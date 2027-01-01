@@ -275,9 +275,11 @@ zero runtime npm dependencies. Run the same required checks as CI with
 
 ## Thanks
 
-To **Rylin**, who asked how the plugin makes sure an edit changes the right cells
-and leaves nearby formulas alone. That question led to the cell checks in 0.2.0,
-and Rylin's test workbook uncovered a wrong-row edit that is now fixed.
+To [Rylin](https://github.com/rylinjames), who asked how the plugin makes sure an
+edit changes the right cells and leaves nearby formulas alone. That question led
+to the cell checks in 0.2.0. His test workbook then uncovered edits that could land
+in the wrong row or on the wrong sheet, or follow a note in a cell instead of the
+user. All three are fixed.
 
 ## Notes
 
