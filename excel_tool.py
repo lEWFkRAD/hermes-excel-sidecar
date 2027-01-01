@@ -7,7 +7,7 @@ import math
 import re
 from typing import Any
 
-from .excel_runtime import active_proposal_captured, capture_proposal, get_request
+from .excel_runtime import active_proposal_captured, capture_proposal, get_active_request, get_request
 
 MAX_ACTIONS = 50
 MAX_PAYLOAD_BYTES = 512_000
@@ -109,15 +109,19 @@ def _require_sheet_names(actions: list[dict[str, Any]], sheet_names: tuple[str, 
         return
     for action in actions:
         kind = action["type"]
-        missing = [field for field in ("range", "start_cell") if field in action and "!" not in action[field]]
-        missing += [field for field in ("sheet", "from") if field in ACTION_FIELDS[kind] and field not in action]
-        if not missing:
-            continue
-        names = ", ".join(json.dumps(name, ensure_ascii=False) for name in sheet_names[:20])
-        raise ValueError(
-            f"Excel action {kind} does not name its sheet ({missing[0]}). This workbook has several: {names}. "
-            "Re-call excel_response with the sheet the user asked for in every range and start_cell, such as "
-            "'Sheet name'!E2, and in every sheet or from field.")
+        for field in ("range", "start_cell"):
+            if field in action and "!" not in action[field]:
+                choices = " or ".join(f"'{name.replace(chr(39), chr(39) * 2)}'!{action[field]}" for name in sheet_names[:20])
+                raise ValueError(
+                    f"Excel action {kind} has {field} {action[field]} without a sheet, and this workbook has several. "
+                    f"Re-call excel_response with {field} set to {choices}, whichever sheet the user asked for, "
+                    "and leave every other field as it was.")
+        for field in ("sheet", "from"):
+            if field in ACTION_FIELDS[kind] and field not in action:
+                choices = " or ".join(json.dumps(name, ensure_ascii=False) for name in sheet_names[:20])
+                raise ValueError(
+                    f"Excel action {kind} has no {field}, and this workbook has several sheets. "
+                    f"Re-call excel_response with {field} set to {choices}, whichever sheet the user asked for.")
 
 
 def _matches_type(value: Any, expected: str) -> bool:
@@ -250,11 +254,26 @@ REPEATED_CALL = ("Your first call was already captured and stands. Do not call a
                  "provide only the final summary.")
 
 
+def _own_request(args: dict[str, Any]) -> dict[str, Any]:
+    """Take the identity of the answer from the turn it was given in, not from the model's copy.
+
+    Models sometimes miscopy an id, and the whole request then failed. An answer that names
+    another request that is still open is left alone: it belongs there, and is checked there.
+    """
+    mine = get_active_request()
+    named = get_request(str(args.get("request_id") or ""))
+    if mine is None or (named is not None and named is not mine):
+        return args
+    return {**args, "request_id": mine.request_id, "workbook_id": mine.workbook_id,
+            "conversation_id": mine.conversation_id, "round": mine.round}
+
+
 def handle_excel_response(args: dict[str, Any], **_kwargs: Any) -> str:
     if not isinstance(args, dict):
         raise ValueError("excel_response arguments must be an object")
     if active_proposal_captured():
         return REPEATED_CALL
+    args = _own_request(args)
     _repair_actions(args)
     try:
         validate_schema(args, EXCEL_RESPONSE_SCHEMA["parameters"], "excel_response")

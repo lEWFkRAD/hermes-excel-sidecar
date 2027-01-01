@@ -304,6 +304,24 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         finally:
             runtime.active_request_id.reset(token)
 
+    async def test_a_miscopied_id_is_corrected_but_an_answer_for_another_open_request_stays_there(self):
+        items = [runtime.open_request(request_id=f"request-copy-{n}-123", workbook_id=f"workbook-copy-{n}-123",
+                                      conversation_id=f"conversation-copy-{n}-123", round=n) for n in (1, 2)]
+        answer = {"request_id": items[0].request_id, "workbook_id": items[0].workbook_id,
+                  "conversation_id": items[0].conversation_id, "round": 1, "message": "x", "actions": []}
+        token = runtime.active_request_id.set(items[1].request_id)
+        try:
+            tool.handle_excel_response(dict(answer))  # Names request 1, which is open: it goes there.
+            self.assertTrue(items[0].proposal_captured)
+            self.assertFalse(items[1].proposal_captured)
+            tool.handle_excel_response({**answer, "request_id": "request-copy-typo-123", "round": 0})
+            await asyncio.sleep(0)
+            self.assertEqual(items[1].proposal.result()["request_id"], items[1].request_id)
+            self.assertEqual(items[1].proposal.result()["round"], 2)
+            self.assertEqual(items[1].protocol_error, "")
+        finally:
+            runtime.active_request_id.reset(token)
+
     async def test_a_place_without_its_sheet_is_refused_when_there_are_several(self):
         def call(item, *actions):
             return tool.handle_excel_response({"request_id": item.request_id, "workbook_id": item.workbook_id,
@@ -312,9 +330,11 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         write = {"type": "write_cells", "values": [["shipped"]]}
         two = runtime.open_request(request_id="request-sheets-123", workbook_id="workbook-sheets-123",
                                    conversation_id="conversation-sheets-123", round=0, sheet_names=("Orders", "Archive"))
-        for action in ({**write, "start_cell": "E2"}, {"type": "read_range", "range": "A1:E4"},
-                       {"type": "delete_rows", "at": 2, "count": 1}, {"type": "rename_sheet", "to": "Old"}):
-            with self.assertRaisesRegex(ValueError, '"Orders", "Archive"'):
+        for action, told in (({**write, "start_cell": "E2"}, "start_cell set to 'Orders'!E2 or 'Archive'!E2"),
+                             ({"type": "read_range", "range": "A1:E4"}, "range set to 'Orders'!A1:E4 or 'Archive'!A1:E4"),
+                             ({"type": "delete_rows", "at": 2, "count": 1}, 'sheet set to "Orders" or "Archive"'),
+                             ({"type": "rename_sheet", "to": "Old"}, 'from set to "Orders" or "Archive"')):
+            with self.assertRaisesRegex(ValueError, told):
                 call(two, {**write, "start_cell": "Orders!E2"}, action)
         self.assertFalse(two.proposal_captured)
         self.assertEqual(two.protocol_error, "")
