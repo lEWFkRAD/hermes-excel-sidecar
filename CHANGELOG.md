@@ -27,6 +27,9 @@ Versioning and uses GitHub Releases for distributable plugin archives.
 - In a workbook with several sheets, every cell, range and sheet change has to name
   its sheet. An answer that leaves it out is sent back to the model and never
   reaches the workbook. Before, it landed on whichever sheet was open.
+- Text in the cells, such as a note that says what to change, no longer redirects an edit.
+- Existing cells are not formatted unless the user asked for it.
+- A miscopied request id in the model's answer no longer fails the request.
 - The model is told that it sees addresses, not contents, and has to read the
   cells it is going to use in a formula.
 - Writes of up to 300 rows by 30 columns are no longer cut to 200 rows.
