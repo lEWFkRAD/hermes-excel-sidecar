@@ -21,6 +21,7 @@ class PendingExcelRequest:
     proposal_captured: bool = False
     final_captured: bool = False
     protocol_error: str = ""
+    sheet_names: tuple[str, ...] = ()
 
 
 _pending: dict[str, PendingExcelRequest] = {}
@@ -60,7 +61,8 @@ def _set_future(item: PendingExcelRequest, future: asyncio.Future, value: Any) -
         item.loop.call_soon_threadsafe(future.set_result, value)
 
 
-def open_request(*, request_id: str, workbook_id: str, conversation_id: str, round: int) -> PendingExcelRequest:
+def open_request(*, request_id: str, workbook_id: str, conversation_id: str, round: int,
+                 sheet_names: tuple[str, ...] = ()) -> PendingExcelRequest:
     loop = asyncio.get_running_loop()
     with _lock:
         if request_id in _pending:
@@ -75,6 +77,7 @@ def open_request(*, request_id: str, workbook_id: str, conversation_id: str, rou
             loop=loop,
             proposal=loop.create_future(),
             final_message=loop.create_future(),
+            sheet_names=sheet_names,
         )
         _pending[request_id] = item
         _active_workbooks[workbook_id] = request_id

@@ -7,7 +7,7 @@ import math
 import re
 from typing import Any
 
-from .excel_runtime import active_proposal_captured, capture_proposal
+from .excel_runtime import active_proposal_captured, capture_proposal, get_request
 
 MAX_ACTIONS = 50
 MAX_PAYLOAD_BYTES = 512_000
@@ -81,6 +81,7 @@ ACTION_SCHEMAS.extend([
     _action("clear_range", {"range": RANGE, "target": {"type": "string", "enum": ["contents", "formats", "all"]}}, ["range"]),
 ])
 ACTION_TYPES = {schema["properties"]["type"]["const"] for schema in ACTION_SCHEMAS}
+ACTION_FIELDS = {schema["properties"]["type"]["const"]: set(schema["properties"]) for schema in ACTION_SCHEMAS}
 
 
 def _validate_matrix(value: Any) -> bool:
@@ -96,6 +97,27 @@ def _validate_action_values(action: dict[str, Any]) -> None:
     for field in ("range", "start_cell", "sheet", "name", "from", "to"):
         if field in action and (not isinstance(action[field], str) or not action[field].strip() or len(action[field]) > 160):
             raise ValueError(f"Excel action {kind} has an invalid {field}")
+
+
+def _require_sheet_names(actions: list[dict[str, Any]], sheet_names: tuple[str, ...]) -> None:
+    """Refuse a place without its sheet when the workbook has several.
+
+    The pane would take the sheet that happens to be open, so "E2" meant for one sheet
+    could change another one that looks the same.
+    """
+    if len(sheet_names) < 2:
+        return
+    for action in actions:
+        kind = action["type"]
+        missing = [field for field in ("range", "start_cell") if field in action and "!" not in action[field]]
+        missing += [field for field in ("sheet", "from") if field in ACTION_FIELDS[kind] and field not in action]
+        if not missing:
+            continue
+        names = ", ".join(json.dumps(name, ensure_ascii=False) for name in sheet_names[:20])
+        raise ValueError(
+            f"Excel action {kind} does not name its sheet ({missing[0]}). This workbook has several: {names}. "
+            "Re-call excel_response with the sheet the user asked for in every range and start_cell, such as "
+            "'Sheet name'!E2, and in every sheet or from field.")
 
 
 def _matches_type(value: Any, expected: str) -> bool:
@@ -255,6 +277,8 @@ def handle_excel_response(args: dict[str, Any], **_kwargs: Any) -> str:
         if set(action) - allowed or any(field not in action for field in schema["required"]):
             raise ValueError(f"Excel action {action.get('type')} has invalid or missing fields")
         _validate_action_values(action)
+    pending = get_request(str(args.get("request_id") or ""))
+    _require_sheet_names(actions, pending.sheet_names if pending else ())
     if not capture_proposal(args):
         return REPEATED_CALL
     return ("Proposal captured for task-pane validation. Do not call any tool again. "

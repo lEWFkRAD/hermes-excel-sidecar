@@ -54,6 +54,14 @@ TABLE_LOCAL_FORMULAS = (
 )
 
 
+def _sheet_names(body: dict[str, Any]) -> tuple[str, ...]:
+    context = body.get("context")
+    workbook = context.get("workbook") if isinstance(context, dict) else None
+    sheets = workbook.get("sheets") if isinstance(workbook, dict) else None
+    return tuple(str(sheet["name"]) for sheet in sheets if isinstance(sheet, dict) and sheet.get("name")) \
+        if isinstance(sheets, list) else ()
+
+
 class OwnerBindingError(RuntimeError):
     """Raised when the live adapter cannot prove ownership of the singleton."""
 
@@ -323,7 +331,8 @@ class ExcelAdapter(BasePlatformAdapter):
             return web.json_response({"error": "invalid prompt or round"}, status=400)
         try:
             pending = open_request(request_id=request_id, workbook_id=workbook_id,
-                                   conversation_id=conversation_id, round=round_number)
+                                   conversation_id=conversation_id, round=round_number,
+                                   sheet_names=_sheet_names(body))
         except RuntimeError:
             return web.json_response({"error": "workbook request already in progress"}, status=409)
         except ValueError:
@@ -346,6 +355,8 @@ class ExcelAdapter(BasePlatformAdapter):
             "heading, cell or sheet, write to the cell it names, even when a different cell is selected: read the sheet, "
             "find the row and the column, and check that the row's label is the one the user named. Only when the "
             "request does not say where, such as 'here' or a new table, use context.selection.address. "
+            "Name the sheet in every range and start_cell, such as 'Sheet name'!E2. The open sheet is not always the one "
+            "the user means, and another sheet can hold an item with the same name. "
             "Do not substitute A1 for a non-A1 selection. "
             + (REAL_CELL_FORMULAS if real_cells else TABLE_LOCAL_FORMULAS) +
             "Write only the cells that must change. In write_cells.values, null leaves a cell as it is "
