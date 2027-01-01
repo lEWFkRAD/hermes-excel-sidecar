@@ -304,6 +304,28 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         finally:
             runtime.active_request_id.reset(token)
 
+    async def test_a_place_without_its_sheet_is_refused_when_there_are_several(self):
+        def call(item, *actions):
+            return tool.handle_excel_response({"request_id": item.request_id, "workbook_id": item.workbook_id,
+                "conversation_id": item.conversation_id, "round": 0, "message": "x", "actions": list(actions)})
+
+        write = {"type": "write_cells", "values": [["shipped"]]}
+        two = runtime.open_request(request_id="request-sheets-123", workbook_id="workbook-sheets-123",
+                                   conversation_id="conversation-sheets-123", round=0, sheet_names=("Orders", "Archive"))
+        for action in ({**write, "start_cell": "E2"}, {"type": "read_range", "range": "A1:E4"},
+                       {"type": "delete_rows", "at": 2, "count": 1}, {"type": "rename_sheet", "to": "Old"}):
+            with self.assertRaisesRegex(ValueError, '"Orders", "Archive"'):
+                call(two, {**write, "start_cell": "Orders!E2"}, action)
+        self.assertFalse(two.proposal_captured)
+        self.assertEqual(two.protocol_error, "")
+        call(two, {**write, "start_cell": "Orders!E2"}, {"type": "delete_rows", "sheet": "Orders", "at": 9, "count": 1})
+        self.assertTrue(two.proposal_captured)
+
+        one = runtime.open_request(request_id="request-sheet-1234", workbook_id="workbook-sheet-1234",
+                                   conversation_id="conversation-sheet-1234", round=0, sheet_names=("Orders",))
+        call(one, {**write, "start_cell": "E2"})
+        self.assertTrue(one.proposal_captured)
+
     async def test_policy_leaves_work_that_outlives_the_request_alone(self):
         item = runtime.open_request(request_id="request-over-123", workbook_id="workbook-over-123",
                                     conversation_id="conversation-over-123", round=0)
@@ -503,6 +525,23 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Never guess which column holds what", text)
             # Live runs wrote to the selected row instead of the named one without this.
             self.assertIn("write to the cell it names, even when a different cell is selected", text)
+            self.assertIn("Name the sheet in every range and start_cell", text)
+
+    async def test_the_request_knows_the_sheets_of_the_workbook(self):
+        seen = []
+
+        async def handler(event):
+            body = event.raw_message
+            seen.append(runtime.get_request(body["request_id"]).sheet_names)
+            runtime.capture_proposal({"request_id": body["request_id"], "workbook_id": body["workbook_id"],
+                "conversation_id": body["conversation_id"], "round": 0, "message": "ready", "actions": []})
+            return "final"
+
+        adapter = self.make_adapter(handler)
+        for number, context in enumerate(({"workbook": {"sheets": [{"name": "Orders"}, {"name": "Archive"}]}},
+                                          {"workbook": {"sheets": "?"}}, None)):
+            await adapter._handle_ingest(FakeRequest({**self.body(f"sheets{number}"), "context": context}))
+        self.assertEqual(seen, [("Orders", "Archive"), (), ()])
 
     async def test_owner_swap_after_long_turn_withholds_proposal(self):
         async def handler(event):
